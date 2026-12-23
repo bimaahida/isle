@@ -527,6 +527,7 @@ export default class IslePreferences extends ExtensionPreferences {
             ['pill', 'Pill'],
         ]));
         look.add(choiceRow(settings, 'open-size', 'Size', 'The island, closed and open: larger type and signs, a taller bar round it', [
+            ['small', 'Small'],
             ['standard', 'Standard'],
             ['large', 'Large'],
         ]));

@@ -38,12 +38,13 @@
     </key>
     <key name="open-size" type="s">
       <choices>
+        <choice value="small"/>
         <choice value="standard"/>
         <choice value="large"/>
       </choices>
       <default>'standard'</default>
       <summary>How large the island is, closed and open</summary>
-      <description>"standard": 600 px wide, its pages 150 px tall. "large": 720 px wide and every page 210 px tall, each laid out for the room (a larger cover, timer ring and month, more rows and cards), its type 12% larger; alerts' type too; and the closed island a step larger, in a top bar 36 px tall rather than 34.</description>
+      <description>"small": the closed island narrower with smaller type (clock 14 px); open, as Standard. "standard": 600 px wide, its pages 150 px tall. "large": 720 px wide and every page 210 px tall, each laid out for the room (a larger cover, timer ring and month, more rows and cards), its type 12% larger; alerts' type too; and the closed island a step larger, in a top bar 36 px tall rather than 34.</description>
     </key>
     <key name="island-motion-ms" type="i">
       <range min="250" max="1000"/>

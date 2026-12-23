@@ -1942,6 +1942,7 @@ export class Controller {
         compact.inBar = this._compactInBar(onBar);
         const large = this._settings.get_string('open-size') === 'large';
         compact.large = large;
+        compact.small = this._settings.get_string('open-size') === 'small';
         const taller = large ? LARGE_TALLER : 0, rounder = large ? LARGE_ROUNDER : 0;
         const gap = this._pillGapOn(onBar);
         if (gap !== null) {
