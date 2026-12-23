@@ -3146,8 +3146,10 @@ export class Controller {
                         new GLib.Bytes(html));
                 });
             }
-            notification.addAction('Open', () =>
-                Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1)));
+            const open = () => Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1));
+            notification.addAction('Open', open);
+            // A click on the notification itself opens the notes too.
+            notification.connect('activated', open);
             source.addNotification(notification);
         } else if (notes?.state === 'error' && this._settings.get_boolean('call-notes')) {
             // A notification, not only an alert: why stays readable in the notifications list.
