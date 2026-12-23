@@ -18,7 +18,7 @@ Usage: isle-whisper --model <tiny|base|small|medium|large-v3-turbo> [--language 
   --language  the languages spoken, e.g. id,en (the likeliest of them); empty: any
   --cpu       never use the GPU
   --probe     print where speech recognition would run, as JSON, and quit
-It reads {\"audio\": \"path\", \"prompt\"?: \"words to expect\"} lines (raw 16 kHz mono s16le) and answers {\"text\"} or {\"error\"}.
+It reads {\"audio\": \"path\"} lines (raw 16 kHz mono s16le) and answers {\"text\"} or {\"error\"}.
 ISLE_WHISPER_THREADS sets the processor threads (default: half the cores).";
 
 /// What to run with, from the command line.
@@ -168,14 +168,11 @@ fn main() -> ExitCode {
 
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let reply = protocol::request(&line).and_then(|(path, prompt)| {
-            let bytes = std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-            model.transcribe(
-                &protocol::samples(&bytes),
-                &args.language,
-                prompt.as_deref(),
-            )
-        });
+        let reply = protocol::request(&line)
+            .and_then(|path| {
+                std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))
+            })
+            .and_then(|bytes| model.transcribe(&protocol::samples(&bytes), &args.language));
         say(&match reply {
             Ok(heard) => protocol::text(&heard),
             Err(err) => protocol::error(&err),

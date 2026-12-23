@@ -5,7 +5,8 @@
 # Usage: isle-setup-voice [tiny|base|small|medium|large-v3-turbo] [--remove-old] [--diarize]
 #   The model given (then also chosen in Settings → Assistant), else the one chosen there, else small.
 #   --remove-old  also deletes what the older Python setup left: its venv and faster-whisper models.
-#   --diarize     also downloads the call notes' speaker models (44 MB), which tell the people in a call apart.
+#   --diarize     downloads the call notes' speaker models (44 MB), which tell the people in a call apart; without a
+#                 model given, only them (call notes need no speech model: Gemini transcribes them).
 set -euo pipefail
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/isle"
@@ -32,7 +33,7 @@ for arg in "$@"; do
         tiny | base | small | medium | large-v3-turbo) MODEL="$arg" GIVEN=1 ;;
         --remove-old) REMOVE_OLD=1 ;;
         --diarize) DIARIZE=1 ;;
-        -h | --help) sed -n '4,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        -h | --help) sed -n '4,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) fail "unknown argument '$arg' (a model is tiny, base, small, medium or large-v3-turbo)" ;;
     esac
 done
@@ -83,9 +84,11 @@ fetch() {
 }
 
 mkdir -p "$MODELS"
-step "Downloading the '$MODEL' speech model ($((SIZE / 1000000)) MB) to $MODELS"
-fetch "$WHISPER_URL/$FILE" "$FILE" "$SHA"
-fetch "$VAD_URL/$VAD_FILE" "$VAD_FILE" "$VAD_SHA"
+if [ "$GIVEN" = 1 ] || [ "$DIARIZE" = 0 ]; then
+    step "Downloading the '$MODEL' speech model ($((SIZE / 1000000)) MB) to $MODELS"
+    fetch "$WHISPER_URL/$FILE" "$FILE" "$SHA"
+    fetch "$VAD_URL/$VAD_FILE" "$VAD_FILE" "$VAD_SHA"
+fi
 # The call notes' speaker models (sherpa-onnx's): pyannote's segmentation, and 3D-Speaker's voice embedding.
 if [ "$DIARIZE" = 1 ]; then
     SHERPA_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download"

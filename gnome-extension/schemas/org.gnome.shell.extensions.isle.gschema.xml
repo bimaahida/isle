@@ -536,24 +536,15 @@
       <summary>Names and terms in meetings</summary>
       <description>Spelt as they should be, comma-separated: speech recognition expects them, and the AI writing the minutes corrects what still sounds like one ("cloud" for "Claude").</description>
     </key>
-    <key name="call-notes-transcriber" type="s">
-      <choices>
-        <choice value='whisper'/>
-        <choice value='gemini'/>
-      </choices>
-      <default>'whisper'</default>
-      <summary>What transcribes calls</summary>
-      <description>“whisper”: on this computer (voice-speech-model). “gemini”: Google's Gemini 3.5 Transcribe, with call-notes-gemini-key; the call's audio is sent to Google.</description>
-    </key>
     <key name="call-notes-gemini-key" type="s">
       <default>''</default>
       <summary>Gemini API key</summary>
-      <description>For transcribing calls with Gemini, from Google AI Studio. Kept in dconf, readable by your user's apps.</description>
+      <description>Calls are transcribed by Google's Gemini 3.5 Transcribe, with this key from Google AI Studio: the call's audio is sent to Google. Kept in dconf, readable by your user's apps.</description>
     </key>
     <key name="call-notes-language" type="s">
       <default>'id,jw,en'</default>
       <summary>Languages spoken in calls</summary>
-      <description>Codes for isle-whisper, each thing said heard as the likeliest of them: “id” Indonesian, “jw” Javanese, “en” English.</description>
+      <description>Codes of the languages spoken, for Gemini: “id” Indonesian, “jw” Javanese, “en” English, “ms” Malay.</description>
     </key>
     <key name="call-preview" type="b">
       <default>true</default>

@@ -335,10 +335,8 @@ class CallPage extends Page {
             this.daemon.call('callNotes', 'Start', JSON.stringify({
                 service: this._call.name,
                 me: settings.get_string('call-notes-name').trim() || GLib.get_real_name() || GLib.get_user_name(),
-                whisper_model: settings.get_string('voice-speech-model'),
                 language: settings.get_string('call-notes-language'),
                 vocabulary: settings.get_string('call-notes-vocabulary'),
-                transcriber: settings.get_string('call-notes-transcriber'),
                 gemini_key: settings.get_string('call-notes-gemini-key'),
                 provider,
                 model: settings.settings_schema.has_key(modelKey) ? settings.get_string(modelKey) : '',

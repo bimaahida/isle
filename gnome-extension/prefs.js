@@ -422,21 +422,9 @@ export default class IslePreferences extends ExtensionPreferences {
         settings.bind('call-notes-vocabulary', vocabulary, 'text', Gio.SettingsBindFlags.DEFAULT);
         settings.bind('call-notes', vocabulary, 'sensitive', Gio.SettingsBindFlags.GET);
         calls.add(vocabulary);
-        const transcriber = choiceRow(settings, 'call-notes-transcriber', 'Meeting transcription',
-            'Gemini is more accurate, and sends the call’s audio to Google', [
-                ['whisper', 'On this computer (Whisper)'],
-                ['gemini', 'Gemini 3.5 Transcribe'],
-            ]);
-        settings.bind('call-notes', transcriber, 'sensitive', Gio.SettingsBindFlags.GET);
-        calls.add(transcriber);
-        const geminiKey = new Adw.PasswordEntryRow({title: 'Gemini API key (from Google AI Studio)'});
+        // Gemini 3.5 Transcribe hears the calls: their audio goes to Google.
+        const geminiKey = new Adw.PasswordEntryRow({title: 'Gemini API key, for transcription (Google AI Studio)'});
         settings.bind('call-notes-gemini-key', geminiKey, 'text', Gio.SettingsBindFlags.DEFAULT);
-        const keyShown = () => {
-            geminiKey.visible = settings.get_string('call-notes-transcriber') === 'gemini';
-        };
-        keyShown();
-        const keyChanged = settings.connect('changed::call-notes-transcriber', keyShown);
-        geminiKey.connect('destroy', () => settings.disconnect(keyChanged));
         settings.bind('call-notes', geminiKey, 'sensitive', Gio.SettingsBindFlags.GET);
         calls.add(geminiKey);
         page.add(calls);

@@ -3,7 +3,7 @@
 
 //! Call notes: while a call (Google Meet, Slack…) is on, the microphone (the user) and what the speakers play (the
 //! others) are recorded apart; once it ends, the others are told apart (`isle-diarize`), everything is transcribed
-//! (`isle-whisper`, Indonesian, Javanese and English) and the AI writes the minutes. The notes go to
+//! (Gemini 3.5 Transcribe, Indonesian, Javanese and English) and the AI writes the minutes. The notes go to
 //! `~/Documents/Isle Meetings`; the recordings are deleted once they are written.
 
 use std::path::{Path, PathBuf};
@@ -24,7 +24,6 @@ use zbus::{Connection, fdo, interface};
 use crate::assistant::brain::{Installed, Provider};
 use crate::assistant::child::{self, Group};
 use crate::assistant::mic::takes_raw;
-use crate::assistant::whisper::{self, Whisper};
 use crate::caller::shell_only;
 use crate::store::{create_private_dir, data_dir, write_private};
 
@@ -41,13 +40,11 @@ pub struct Config {
     service: String,
     /// The user's name, for their own lines.
     me: String,
-    whisper_model: String,
-    /// The languages spoken, as isle-whisper takes them ("id,jw,en").
+    /// The languages spoken ("id,jw,en").
     language: String,
     /// Names and terms the call may use, spelt as they should be ("Claude, EdgeProp, BigQuery").
     vocabulary: String,
-    /// What hears the speech: "whisper" (on this computer) or "gemini" (Google's Gemini API, with `gemini_key`).
-    transcriber: String,
+    /// Google's Gemini API key, which hears the speech.
     gemini_key: String,
     /// The AI that writes the minutes, as `voice-provider` names it, and its model ("" for its own).
     provider: String,
@@ -417,12 +414,9 @@ async fn write_notes(
     date: &str,
     minutes_long: u64,
 ) -> anyhow::Result<(PathBuf, Option<String>)> {
-    let gemini = config.transcriber == "gemini";
-    if gemini && config.gemini_key.trim().is_empty() {
+    let key = config.gemini_key.trim();
+    if key.is_empty() {
         bail!("Gemini transcribes only with an API key: add it in Isle's Settings, Calls");
-    }
-    if !gemini && !whisper::installed() {
-        bail!("speech recognition is not set up: run isle-setup-voice --diarize");
     }
     let (mine, theirs) = (
         samples(&dir.join("me.pcm")),
@@ -440,28 +434,13 @@ async fn write_notes(
         &config.language
     };
     let vocabulary = config.vocabulary.trim();
-    let mut transcriber = if gemini {
-        Transcriber::Gemini {
-            key: config.gemini_key.trim().to_owned(),
-            languages: gemini_languages(language),
-            vocabulary: vocabulary
-                .split(',')
-                .map(str::trim)
-                .filter(|term| !term.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        }
-    } else {
-        let model = if config.whisper_model.is_empty() {
-            "small"
-        } else {
-            &config.whisper_model
-        };
-        let mut whisper = Whisper::start(model, language)?;
-        // As text said just before: Whisper then spells those names so, and punctuates as the prompt does.
-        whisper.set_prompt((!vocabulary.is_empty()).then(|| format!("Glossary: {vocabulary}.")));
-        Transcriber::Whisper(Box::new(whisper))
-    };
+    let languages = gemini_languages(language);
+    let terms: Vec<String> = vocabulary
+        .split(',')
+        .map(str::trim)
+        .filter(|term| !term.is_empty())
+        .map(str::to_owned)
+        .collect();
     // What to transcribe: your utterances; the others' turns as the diarizer found them (one person each), else
     // their utterances.
     let mut stretches: Vec<(&[i16], Span, String, bool)> = meeting_notes::utterances(&mine)
@@ -486,9 +465,8 @@ async fn write_notes(
     );
     let mut lines = Vec::new();
     for (audio, span, speaker, mine) in stretches {
-        let text = transcriber
-            .transcribe(&meeting_notes::normalized(&audio[span.0..span.1]))
-            .await?;
+        let audio = meeting_notes::normalized(&audio[span.0..span.1]);
+        let text = gemini(key, gemini_request(&audio, &languages, &terms)).await?;
         lines.push(Line {
             start_ms: (span.0 * 1000 / RATE) as u64,
             end_ms: (span.1 * 1000 / RATE) as u64,
@@ -497,7 +475,6 @@ async fn write_notes(
             mine,
         });
     }
-    drop(transcriber);
     let lines = meeting_notes::merge(lines);
     if lines.is_empty() {
         bail!("no speech was heard in the call");
@@ -538,33 +515,36 @@ async fn write_notes(
 const GEMINI_MODEL: &str = "gemini-3.5-transcribe";
 const GEMINI_TIMEOUT: Duration = Duration::from_secs(120);
 
-enum Transcriber {
-    Whisper(Box<Whisper>),
-    Gemini {
-        key: String,
-        languages: Vec<&'static str>,
-        vocabulary: Vec<String>,
-    },
-}
+/// How long to wait before each retry of a request Gemini could not answer (network, 429, 5xx).
+const GEMINI_RETRIES: [u64; 3] = [2, 4, 8];
 
-impl Transcriber {
-    async fn transcribe(&mut self, audio: &[i16]) -> anyhow::Result<String> {
-        match self {
-            Self::Whisper(whisper) => whisper.transcribe(audio).await,
-            Self::Gemini {
-                key,
-                languages,
-                vocabulary,
-            } => {
-                let body = gemini_request(audio, languages, vocabulary);
-                let key = key.clone();
-                tokio::task::spawn_blocking(move || gemini_call(&key, &body)).await?
-            }
+/// What Gemini hears in a request, retried when it is busy or unreachable; a refusal (bad key, bad request) is final.
+async fn gemini(key: &str, body: Value) -> anyhow::Result<String> {
+    let body = std::sync::Arc::new(body);
+    for wait in GEMINI_RETRIES.into_iter().map(Some).chain([None]) {
+        let (key, request) = (key.to_owned(), body.clone());
+        match tokio::task::spawn_blocking(move || gemini_call(&key, &request)).await? {
+            Ok(text) => return Ok(text),
+            Err(Failure::Again(err)) => match wait {
+                Some(seconds) => {
+                    warn!("{err:#}; again in {seconds} s");
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                }
+                None => return Err(err),
+            },
+            Err(Failure::Final(err)) => return Err(err),
         }
     }
+    unreachable!("the last try returns")
 }
 
-/// isle-whisper's language codes ("id,jw,en") as Gemini's (BCP-47); ones it does not know are left to it to hear.
+enum Failure {
+    /// Busy or unreachable: worth asking again.
+    Again(anyhow::Error),
+    Final(anyhow::Error),
+}
+
+/// The language codes ("id,jw,en") as Gemini's (BCP-47); ones it does not know are left to it to hear.
 fn gemini_languages(language: &str) -> Vec<&'static str> {
     language
         .split(',')
@@ -620,26 +600,30 @@ fn wav(audio: &[i16]) -> Vec<u8> {
     file
 }
 
-fn gemini_call(key: &str, body: &Value) -> anyhow::Result<String> {
+fn gemini_call(key: &str, body: &Value) -> Result<String, Failure> {
     let mut reply = crate::http::post(
         "https://generativelanguage.googleapis.com/v1beta/interactions",
         GEMINI_TIMEOUT,
     )
     .header("x-goog-api-key", key)
     .send_json(body)
-    .context("could not reach Gemini")?;
+    .map_err(|err| Failure::Again(anyhow::Error::new(err).context("could not reach Gemini")))?;
     let status = reply.status();
-    let answer: Value = reply
-        .body_mut()
-        .read_json()
-        .context("Gemini answered no JSON")?;
+    let answer: Value = reply.body_mut().read_json().unwrap_or_default();
     if !status.is_success() {
         let why = answer["error"]["message"]
             .as_str()
             .unwrap_or("no reason given");
-        bail!("Gemini refused ({status}): {why}");
+        let err = anyhow::anyhow!("Gemini refused ({status}): {why}");
+        return Err(if status == 429 || status.is_server_error() {
+            Failure::Again(err)
+        } else {
+            Failure::Final(err)
+        });
     }
-    gemini_text(&answer).with_context(|| format!("Gemini answered no transcript: {answer}"))
+    gemini_text(&answer)
+        .with_context(|| format!("Gemini answered no transcript: {answer}"))
+        .map_err(Failure::Final)
 }
 
 /// The transcript in an interaction: the text its model output says; none at all when it heard no speech.

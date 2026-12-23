@@ -5,21 +5,14 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-/// The recording a request names (raw 16 kHz mono s16le, in a private file isled removes after), and the words
-/// to expect in it, if it gives some (`prompt`: names Whisper would mishear, written as they are spelt).
-pub fn request(line: &str) -> Result<(PathBuf, Option<String>), String> {
+/// The recording a request names: raw 16 kHz mono s16le, in a private file isled removes after.
+pub fn request(line: &str) -> Result<PathBuf, String> {
     let message: Value = serde_json::from_str(line).map_err(|err| format!("bad request: {err}"))?;
-    let audio = message["audio"]
+    message["audio"]
         .as_str()
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .ok_or_else(|| "bad request: no audio".to_owned())?;
-    let prompt = message["prompt"]
-        .as_str()
-        .map(str::trim)
-        .filter(|prompt| !prompt.is_empty())
-        .map(str::to_owned);
-    Ok((audio, prompt))
+        .ok_or_else(|| "bad request: no audio".to_owned())
 }
 
 /// Little-endian 16-bit samples as Whisper takes them, from -1 to 1. An odd last byte is dropped.
@@ -58,12 +51,8 @@ mod tests {
 
     #[test]
     fn reads_the_audio_path() {
-        let (path, prompt) = request(r#"{"audio": "/run/user/1000/isle-voice-7.pcm"}"#).unwrap();
+        let path = request(r#"{"audio": "/run/user/1000/isle-voice-7.pcm"}"#).unwrap();
         assert_eq!(path, PathBuf::from("/run/user/1000/isle-voice-7.pcm"));
-        assert_eq!(prompt, None);
-        let (_, prompt) =
-            request(r#"{"audio": "/a.pcm", "prompt": " Claude, EdgeProp. "}"#).unwrap();
-        assert_eq!(prompt.as_deref(), Some("Claude, EdgeProp."));
     }
 
     #[test]

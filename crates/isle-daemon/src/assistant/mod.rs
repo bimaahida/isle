@@ -24,7 +24,7 @@ mod pi;
 mod sign_in;
 mod system;
 mod tasks;
-pub(crate) mod whisper;
+mod whisper;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
