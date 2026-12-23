@@ -352,7 +352,11 @@ fn endpoint(info: DeviceInformation) -> Endpoint {
         .ok()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "Bluetooth device".into());
-    let icon = device_icon(isle_core::bluetooth::audio_kind(kind.unwrap_or("bluetooth"), &name, None));
+    let icon = device_icon(isle_core::bluetooth::audio_kind(
+        kind.unwrap_or("bluetooth"),
+        &name,
+        None,
+    ));
     Endpoint {
         connected: value(CONNECTED)
             .and_then(|v| v.GetBoolean().ok())

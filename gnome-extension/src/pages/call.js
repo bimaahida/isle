@@ -338,6 +338,8 @@ class CallPage extends Page {
                 whisper_model: settings.get_string('voice-speech-model'),
                 language: settings.get_string('call-notes-language'),
                 vocabulary: settings.get_string('call-notes-vocabulary'),
+                transcriber: settings.get_string('call-notes-transcriber'),
+                gemini_key: settings.get_string('call-notes-gemini-key'),
                 provider,
                 model: settings.settings_schema.has_key(modelKey) ? settings.get_string(modelKey) : '',
             }));

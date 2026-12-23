@@ -265,7 +265,9 @@ want left out. It stops with **Stop**, or by itself when the call ends or its ta
 1. `isle-diarize` tells the others apart (sherpa-onnx: pyannote's segmentation and a speaker embedding), as
    Speaker 1, 2…;
 2. `isle-whisper` transcribes each thing said, in the likeliest of Indonesian, Javanese and English
-   (`call-notes-language`, `id,jw,en`); `medium` hears Javanese far better than `small`;
+   (`call-notes-language`, `id,jw,en`); `medium` hears Javanese far better than `small`. Or, with **Meeting
+   transcription → Gemini 3.5 Transcribe** and a Gemini API key from Google AI Studio, Google's `gemini-3.5-transcribe`
+   hears each one instead: more accurate, and the call's audio goes to Google;
 3. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes in English: who took
    part, with names it can tell from the talk, a summary, decisions, action items with who does them, open questions.
 
@@ -298,7 +300,8 @@ only for:
 - **The speech model**, downloaded once from Hugging Face when you set up voice; the call notes' speaker models, once
   from sherpa-onnx's GitHub releases, with `isle-setup-voice --diarize`.
 - **A call's minutes**, when call notes are on: the call's transcript goes to Claude Code or Codex. The recordings
-  themselves never leave this computer, and are deleted once the notes are written.
+  themselves never leave this computer, and are deleted once the notes are written; unless you pick Gemini for the
+  transcription: then what was said goes, piece by piece, to Google's Gemini API with your key.
 - **Events you add to an account's calendar**, sent to that account's server.
 
 Also:

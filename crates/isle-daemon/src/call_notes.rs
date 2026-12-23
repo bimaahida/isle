@@ -46,6 +46,9 @@ pub struct Config {
     language: String,
     /// Names and terms the call may use, spelt as they should be ("Claude, EdgeProp, BigQuery").
     vocabulary: String,
+    /// What hears the speech: "whisper" (on this computer) or "gemini" (Google's Gemini API, with `gemini_key`).
+    transcriber: String,
+    gemini_key: String,
     /// The AI that writes the minutes, as `voice-provider` names it, and its model ("" for its own).
     provider: String,
     model: String,
@@ -414,7 +417,11 @@ async fn write_notes(
     date: &str,
     minutes_long: u64,
 ) -> anyhow::Result<(PathBuf, Option<String>)> {
-    if !whisper::installed() {
+    let gemini = config.transcriber == "gemini";
+    if gemini && config.gemini_key.trim().is_empty() {
+        bail!("Gemini transcribes only with an API key: add it in Isle's Settings, Calls");
+    }
+    if !gemini && !whisper::installed() {
         bail!("speech recognition is not set up: run isle-setup-voice --diarize");
     }
     let (mine, theirs) = (
@@ -427,20 +434,34 @@ async fn write_notes(
     } else {
         config.me.trim()
     };
-    let model = if config.whisper_model.is_empty() {
-        "small"
-    } else {
-        &config.whisper_model
-    };
     let language = if config.language.is_empty() {
         "id,jw,en"
     } else {
         &config.language
     };
-    let mut whisper = Whisper::start(model, language)?;
     let vocabulary = config.vocabulary.trim();
-    // As text said just before: Whisper then spells those names so, and punctuates as the prompt does.
-    whisper.set_prompt((!vocabulary.is_empty()).then(|| format!("Glossary: {vocabulary}.")));
+    let mut transcriber = if gemini {
+        Transcriber::Gemini {
+            key: config.gemini_key.trim().to_owned(),
+            languages: gemini_languages(language),
+            vocabulary: vocabulary
+                .split(',')
+                .map(str::trim)
+                .filter(|term| !term.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }
+    } else {
+        let model = if config.whisper_model.is_empty() {
+            "small"
+        } else {
+            &config.whisper_model
+        };
+        let mut whisper = Whisper::start(model, language)?;
+        // As text said just before: Whisper then spells those names so, and punctuates as the prompt does.
+        whisper.set_prompt((!vocabulary.is_empty()).then(|| format!("Glossary: {vocabulary}.")));
+        Transcriber::Whisper(Box::new(whisper))
+    };
     // What to transcribe: your utterances; the others' turns as the diarizer found them (one person each), else
     // their utterances.
     let mut stretches: Vec<(&[i16], Span, String, bool)> = meeting_notes::utterances(&mine)
@@ -465,7 +486,7 @@ async fn write_notes(
     );
     let mut lines = Vec::new();
     for (audio, span, speaker, mine) in stretches {
-        let text = whisper
+        let text = transcriber
             .transcribe(&meeting_notes::normalized(&audio[span.0..span.1]))
             .await?;
         lines.push(Line {
@@ -476,7 +497,7 @@ async fn write_notes(
             mine,
         });
     }
-    drop(whisper);
+    drop(transcriber);
     let lines = meeting_notes::merge(lines);
     if lines.is_empty() {
         bail!("no speech was heard in the call");
@@ -511,6 +532,128 @@ async fn write_notes(
     let file = folder.join(meeting_notes::file_name(when, service));
     write_private(&file, notes.as_bytes())?;
     Ok((file, written.then_some(minutes)))
+}
+
+/// Gemini's speech-to-text model; the stretches are cut and told apart here, so it only hears.
+const GEMINI_MODEL: &str = "gemini-3.5-transcribe";
+const GEMINI_TIMEOUT: Duration = Duration::from_secs(120);
+
+enum Transcriber {
+    Whisper(Box<Whisper>),
+    Gemini {
+        key: String,
+        languages: Vec<&'static str>,
+        vocabulary: Vec<String>,
+    },
+}
+
+impl Transcriber {
+    async fn transcribe(&mut self, audio: &[i16]) -> anyhow::Result<String> {
+        match self {
+            Self::Whisper(whisper) => whisper.transcribe(audio).await,
+            Self::Gemini {
+                key,
+                languages,
+                vocabulary,
+            } => {
+                let body = gemini_request(audio, languages, vocabulary);
+                let key = key.clone();
+                tokio::task::spawn_blocking(move || gemini_call(&key, &body)).await?
+            }
+        }
+    }
+}
+
+/// isle-whisper's language codes ("id,jw,en") as Gemini's (BCP-47); ones it does not know are left to it to hear.
+fn gemini_languages(language: &str) -> Vec<&'static str> {
+    language
+        .split(',')
+        .filter_map(|code| match code.trim() {
+            "id" => Some("id-ID"),
+            "jw" | "jv" => Some("jv-ID"),
+            "en" => Some("en-US"),
+            "ms" => Some("ms-MY"),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Interactions API request transcribing `audio` (16 kHz mono) as a WAV file.
+fn gemini_request(audio: &[i16], languages: &[&str], vocabulary: &[String]) -> Value {
+    use base64::Engine;
+    let mut config = json!({"mode": "smart", "language_codes": languages});
+    if !vocabulary.is_empty() {
+        config["custom_vocabulary"] = json!(vocabulary);
+    }
+    json!({
+        "model": GEMINI_MODEL,
+        "input": [{
+            "type": "audio",
+            "mime_type": "audio/wav",
+            "data": base64::engine::general_purpose::STANDARD.encode(wav(audio)),
+        }],
+        "generation_config": {"transcription_config": config},
+    })
+}
+
+/// 16 kHz mono 16-bit PCM in a WAV file.
+fn wav(audio: &[i16]) -> Vec<u8> {
+    let data = (audio.len() * 2) as u32;
+    let mut file = Vec::with_capacity(44 + data as usize);
+    for part in [
+        b"RIFF".as_slice(),
+        &(36 + data).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &(RATE as u32).to_le_bytes(),
+        &(RATE as u32 * 2).to_le_bytes(),
+        &2u16.to_le_bytes(),
+        &16u16.to_le_bytes(),
+        b"data",
+        &data.to_le_bytes(),
+    ] {
+        file.extend_from_slice(part);
+    }
+    file.extend(audio.iter().flat_map(|sample| sample.to_le_bytes()));
+    file
+}
+
+fn gemini_call(key: &str, body: &Value) -> anyhow::Result<String> {
+    let mut reply = crate::http::post(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        GEMINI_TIMEOUT,
+    )
+    .header("x-goog-api-key", key)
+    .send_json(body)
+    .context("could not reach Gemini")?;
+    let status = reply.status();
+    let answer: Value = reply
+        .body_mut()
+        .read_json()
+        .context("Gemini answered no JSON")?;
+    if !status.is_success() {
+        let why = answer["error"]["message"]
+            .as_str()
+            .unwrap_or("no reason given");
+        bail!("Gemini refused ({status}): {why}");
+    }
+    gemini_text(&answer).with_context(|| format!("Gemini answered no transcript: {answer}"))
+}
+
+/// The transcript in an interaction: the text its model output says.
+fn gemini_text(answer: &Value) -> Option<String> {
+    let steps = answer["steps"].as_array()?;
+    let text: String = steps
+        .iter()
+        .filter(|step| step["type"] == "model_output")
+        .filter_map(|step| step["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "text")
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    Some(text.trim().to_owned())
 }
 
 /// The minutes, as the AI chosen for the assistant writes them from `prompt`: Claude Code or Codex; on "auto",
@@ -594,4 +737,36 @@ async fn ask(provider: Provider, model: &str, prompt: &str) -> anyhow::Result<St
         bail!("{} answered nothing", provider.name());
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gemini_gets_bcp47_codes() {
+        assert_eq!(
+            gemini_languages("id, jw,en,xx"),
+            ["id-ID", "jv-ID", "en-US"]
+        );
+    }
+
+    #[test]
+    fn wav_has_its_header_and_samples() {
+        let file = wav(&[1, -1]);
+        assert_eq!(file.len(), 48);
+        assert_eq!(&file[..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(file[24..28].try_into().unwrap()), 16_000);
+        assert_eq!(&file[44..], [1, 0, 0xff, 0xff]);
+    }
+
+    #[test]
+    fn gemini_text_is_the_model_output() {
+        let answer = json!({"steps": [
+            {"type": "user_input", "content": [{"type": "text", "text": "no"}]},
+            {"type": "model_output", "content": [{"type": "text", "text": " Halo semua. "}]},
+        ]});
+        assert_eq!(gemini_text(&answer).as_deref(), Some("Halo semua."));
+        assert_eq!(gemini_text(&json!({})), None);
+    }
 }

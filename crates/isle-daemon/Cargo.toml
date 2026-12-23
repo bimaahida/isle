@@ -17,6 +17,7 @@ isle-assistant.workspace = true
 isle-core.workspace = true
 
 anyhow.workspace = true
+base64.workspace = true
 dirs.workspace = true
 env_logger.workspace = true
 futures-util.workspace = true
