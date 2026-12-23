@@ -247,13 +247,24 @@ async fn read_device(system: &Connection, path: &ObjectPath<'_>) -> zbus::Result
         .await
         .ok()
         .and_then(|v| u8::try_from(v).ok());
+    let name = text("Alias")
+        .or_else(|| text("Name"))
+        .unwrap_or_else(|| "Bluetooth device".into());
+    // A microphone: the hands-free (0x111e) or headset (0x1108) profile.
+    let has_mic = device
+        .get("UUIDs")
+        .and_then(|v| Vec::<String>::try_from(v.try_clone().ok()?).ok())
+        .map(|uuids| {
+            uuids
+                .iter()
+                .any(|uuid| uuid.starts_with("0000111e-") || uuid.starts_with("00001108-"))
+        });
+    let icon = text("Icon").unwrap_or_else(|| "bluetooth".into());
 
     Ok(BluetoothDevice {
         path: path.to_string(),
-        name: text("Alias")
-            .or_else(|| text("Name"))
-            .unwrap_or_else(|| "Bluetooth device".into()),
-        icon: text("Icon").unwrap_or_else(|| "bluetooth".into()),
+        icon: isle_core::bluetooth::audio_kind(&icon, &name, has_mic).to_owned(),
+        name,
         battery,
     })
 }

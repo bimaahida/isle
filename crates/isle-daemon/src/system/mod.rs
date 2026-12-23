@@ -257,7 +257,7 @@ mod tests {
             device: BluetoothDevice {
                 path: "/org/bluez/hci0/dev_00".into(),
                 name: "Earbuds".into(),
-                icon: "audio-headphones".into(),
+                icon: "audio-earbuds".into(),
                 battery: Some(10),
             },
         };

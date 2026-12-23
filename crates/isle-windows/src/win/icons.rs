@@ -88,6 +88,7 @@ icons![
     "isle-keyboard-symbolic",
     "isle-gamepad-symbolic",
     "isle-headphones-symbolic",
+    "isle-earbuds-symbolic",
     "isle-sparkle-symbolic",
     "isle-send-symbolic",
     "isle-stop-symbolic",

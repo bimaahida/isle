@@ -43,6 +43,7 @@ const OWN_ICONS = {
     'audio-card': 'isle-speaker-2-symbolic',
     'audio-headphones': 'isle-headphones-symbolic',
     'audio-headset': 'isle-headphones-symbolic',
+    'audio-earbuds': 'isle-earbuds-symbolic',
     'display-brightness': 'isle-sun-symbolic',
     'keyboard-brightness': 'isle-sun-min-symbolic',
     'microphone-sensitivity-muted': 'isle-mic-off-symbolic',
