@@ -72,8 +72,8 @@ instead of in the middle of the screen.
 - **Timer, reminders and calendar:** focus sessions and breaks, to-dos, events, world clocks, and Join for a meeting.
 - **Shelf:** clipboard history, a tray to drop files on, and sharing with your phone.
 - **Notifications and calls:** urgent ones first; a call's length, mute and live preview.
-- **[Call notes](#call-notes):** a Meet or Slack call transcribed by who spoke (Indonesian, Javanese, English), and
-  its minutes with action items, written once it ends. Off at first.
+- **[Call notes](#call-notes):** press Record during a Meet or Slack call; once it ends, who said what (Indonesian,
+  Javanese, English) and its minutes with action items. Off at first.
 - **Alerts:** volume, brightness, charging, network, Bluetooth, Caps Lock and new songs, each with its own switch. On
   GNOME, volume and brightness show on the lock screen too.
 - **AI:** an [assistant](docs/assistant.md) that does what you ask, [how much of your plans is left](docs/ai-usage.md),
@@ -147,7 +147,7 @@ cd isle && ./install.sh
 isle-setup-voice medium --diarize   # the speech model and the call notes' speaker models
 ```
 
-Then log out and back in, and turn on **Settings → Calls → Notulen meeting**.
+Then log out and back in, and turn on **Settings → Calls → Meeting notes**.
 
 ### Other ways to install on Linux
 
@@ -257,16 +257,17 @@ command, the speech models, and the safety rules in full.
 
 ## Call notes
 
-Off by default: **Settings → Calls → Notulen meeting**. While a call is on (Google Meet or another web call, Slack,
-Zoom, Teams…), isled records this computer's microphone (you) and what its speakers play (the others), each apart,
-in a private folder. When the call ends:
+Off by default: turn on **Settings → Calls → Meeting notes**. Then, during a call (Google Meet or another web call,
+Slack, Zoom, Teams…), press **Record** on the island's Call page: isled records this computer's microphone (you) and
+what its speakers play (the others), each apart, in a private folder. **Pause** and **Resume** leave out what you
+want left out. It stops with **Stop**, or by itself when the call ends or its tab closes. Then:
 
 1. `isle-diarize` tells the others apart (sherpa-onnx: pyannote's segmentation and a speaker embedding), as
    Speaker 1, 2…;
 2. `isle-whisper` transcribes each thing said, in the likeliest of Indonesian, Javanese and English
    (`call-notes-language`, `id,jw,en`); `medium` hears Javanese far better than `small`;
-3. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes: who took part,
-   with names it can tell from the talk, a summary, decisions, action items with who does them, open questions.
+3. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes in English: who took
+   part, with names it can tell from the talk, a summary, decisions, action items with who does them, open questions.
 
 The notes, minutes then transcript, go to `~/Documents/Isle Meetings/`; the recordings are deleted once they are
 written. It needs speech recognition and the speaker models: `isle-setup-voice --diarize`. Tell the others in the
@@ -310,7 +311,7 @@ Also:
 - Copies from password managers are never kept. On GNOME, only GNOME Shell may read the clipboard history from Isle's
   service or steer its assistant.
 - The call preview is drawn from what is on screen and never recorded. Isle never opens the camera itself, and the
-  microphone only while the assistant listens, or during a call while call notes are on.
+  microphone only while the assistant listens, or while you record a call for its notes.
 
 [SECURITY.md](SECURITY.md#what-leaves-your-computer) lists exactly what is sent where.
 

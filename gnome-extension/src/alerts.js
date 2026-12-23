@@ -537,22 +537,10 @@ export function callNotesReady(file, minutes, open) {
         key: 'call-notes',
         icon: 'isle-save-symbolic',
         motion: 'bounce',
-        title: minutes ? 'Notulen meeting siap' : 'Transkrip meeting siap',
+        title: minutes ? 'Meeting notes ready' : 'Meeting transcript ready',
         subtitle: GLib.path_get_basename(file),
         tone: 'good',
-        action: {label: 'Buka', callback: open},
-        duration: NOTIFICATION_DURATION,
-    };
-}
-
-/** A call's notes could not be written, for `why`. */
-export function callNotesFailed(why) {
-    return {
-        key: 'call-notes',
-        icon: 'isle-warning-symbolic',
-        title: 'Notulen meeting gagal dibuat',
-        subtitle: why,
-        tone: 'bad',
+        action: {label: 'Open', callback: open},
         duration: NOTIFICATION_DURATION,
     };
 }

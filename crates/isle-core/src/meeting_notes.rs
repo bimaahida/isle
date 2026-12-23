@@ -10,10 +10,12 @@ use std::collections::HashSet;
 pub const RATE: usize = 16_000;
 /// Loudness is judged in frames this long.
 const FRAME: usize = RATE * 30 / 1000;
-/// Quietest frame level (RMS on the i16 scale) ever counted as speech.
-const MIN_SPEECH: f32 = 300.0;
-/// Speech must be this much louder than the noise floor.
-const OVER_NOISE: f32 = 3.0;
+/// Quietest frame level (RMS on the i16 scale) ever counted as speech: below it is digital silence.
+const MIN_SPEECH: f32 = 60.0;
+/// The loudest stretches must be this much over the noise floor for the recording to hold any speech.
+const LOUDEST_OVER_NOISE: f32 = 2.0;
+/// A frame counted as speech is at least this much over the noise floor.
+const OVER_NOISE: f32 = 1.5;
 /// A pause shorter than this keeps one utterance going.
 const JOIN_GAP: usize = RATE * 800 / 1000;
 /// Shorter bursts (a cough, a click) are not speech.
@@ -42,7 +44,16 @@ pub fn utterances(samples: &[i16]) -> Vec<Span> {
     let mut sorted = levels.clone();
     sorted.sort_by(f32::total_cmp);
     let floor = sorted[sorted.len() / 5];
-    let threshold = (floor * OVER_NOISE).max(MIN_SPEECH);
+    let loudest = sorted[sorted.len() * 99 / 100];
+    if loudest < (floor * LOUDEST_OVER_NOISE).max(MIN_SPEECH) {
+        return Vec::new();
+    }
+    // Halfway between the floor and the loudest, on a log scale: a quiet microphone (speech at 3× its noise) and a
+    // loud one alike. Whisper's own voice detector drops what was only noise.
+    let threshold = (floor.max(1.0) * loudest)
+        .sqrt()
+        .max(floor * OVER_NOISE)
+        .max(MIN_SPEECH);
 
     let mut spans: Vec<Span> = Vec::new();
     for (index, &level) in levels.iter().enumerate() {
@@ -140,29 +151,29 @@ pub fn transcript(lines: &[Line]) -> String {
 /// What the AI is asked, to turn a call's transcript into its minutes (MoM).
 pub fn minutes_prompt(service: &str, when: &str, me: &str, transcript: &str) -> String {
     format!(
-        "Berikut transkrip otomatis sebuah meeting ({service}, {when}). Bahasanya bisa campuran Indonesia, \
-Jawa dan Inggris. \"{me}\" adalah pemilik rekaman; \"Speaker N\" adalah peserta lain yang suaranya \
-dibedakan otomatis (bisa keliru). Transkrip berasal dari speech recognition, jadi mungkin ada kata yang salah dengar.
+        "Below is an automatic transcript of a meeting ({service}, {when}). It may mix Indonesian, Javanese and \
+English. \"{me}\" made the recording; \"Speaker N\" are the others, told apart by voice automatically (it can be \
+wrong). The transcript comes from speech recognition, so some words may be misheard.
 
-Buat Minutes of Meeting (MoM) dalam Bahasa Indonesia, format Markdown, dengan bagian:
-## Peserta
-Siapa saja yang bicara. Jika nama seseorang bisa disimpulkan dari percakapan (dipanggil namanya, \
-memperkenalkan diri), tulis \"Speaker N = Nama\"; jika tidak, biarkan \"Speaker N\".
-## Ringkasan
-3-6 kalimat tentang apa yang dibahas.
-## Poin Pembahasan
-Per topik: siapa menyampaikan apa.
-## Keputusan
-Hal yang disepakati. Tulis \"Tidak ada\" jika tidak ada.
-## Action Items / Follow-up
-Tabel Markdown: | No | Tugas | PIC | Tenggat |. PIC dan tenggat \"-\" jika tidak disebut.
-## Pertanyaan Terbuka
-Hal yang belum terjawab.
+Write the Minutes of Meeting (MoM) in English, as Markdown, with these sections:
+## Participants
+Who spoke. Where a name can be inferred from the conversation (someone is called by name, introduces themselves), \
+write \"Speaker N = Name\"; otherwise leave \"Speaker N\".
+## Summary
+3 to 6 sentences on what was discussed.
+## Discussion
+By topic: who said what.
+## Decisions
+What was agreed. \"None\" if nothing was.
+## Action Items / Follow-ups
+A Markdown table: | No | Task | Owner | Due |. Owner and due \"-\" when not said.
+## Open Questions
+What is still unanswered.
 
-Jawab hanya dengan isi MoM (mulai dari \"## Peserta\"), tanpa pengantar. Jangan mengarang hal yang tidak \
-ada di transkrip.
+Answer with the MoM only (starting at \"## Participants\"), no preamble. Do not make up anything that is not in \
+the transcript.
 
-Transkrip:
+Transcript:
 {transcript}"
     )
 }
@@ -207,6 +218,19 @@ mod tests {
     }
 
     #[test]
+    fn hears_a_quiet_microphone() {
+        // A real call's microphone: noise at ~150, speech at no more than ~450.
+        let mut audio = tone(5.0, 150);
+        audio.extend(tone(2.0, 420));
+        audio.extend(tone(4.0, 150));
+        audio.extend(tone(1.5, 380));
+        audio.extend(tone(5.0, 150));
+        assert_eq!(utterances(&audio).len(), 2);
+        // Only noise, however loud: none.
+        assert!(utterances(&tone(10.0, 400)).is_empty());
+    }
+
+    #[test]
     fn cuts_long_speech_for_whisper() {
         let mut audio = tone(30.0, 20);
         audio.extend(tone(70.0, 5000));
@@ -238,9 +262,9 @@ mod tests {
     #[test]
     fn drops_the_microphones_echo_and_sorts() {
         let lines = vec![
-            line(5000, "Saya", "Oke, saya cek dulu ya", true),
+            line(5000, "Me", "Oke, saya cek dulu ya", true),
             line(1000, "Speaker 1", "Besok deploy jam sepuluh pagi", false),
-            line(1200, "Saya", "besok deploy jam sepuluh", true),
+            line(1200, "Me", "besok deploy jam sepuluh", true),
             line(9000, "Speaker 1", "  ", false),
         ];
         let merged = merge(lines);
@@ -252,12 +276,12 @@ mod tests {
     #[test]
     fn writes_the_transcript() {
         let lines = vec![
-            line(65_000, "Saya", " Halo ", true),
+            line(65_000, "Me", " Halo ", true),
             line(3_725_000, "Speaker 2", "Matur nuwun", false),
         ];
         assert_eq!(
             transcript(&lines),
-            "[01:05] Saya: Halo\n[1:02:05] Speaker 2: Matur nuwun"
+            "[01:05] Me: Halo\n[1:02:05] Speaker 2: Matur nuwun"
         );
     }
 

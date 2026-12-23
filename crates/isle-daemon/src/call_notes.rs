@@ -51,14 +51,17 @@ pub struct Config {
 
 pub enum Request {
     Start(Config),
+    Pause,
+    Resume,
     /// The call's service as it was known by the end ("" to keep the one it started with).
     Stop(String),
 }
 
-/// The call notes D-Bus service: started and stopped by the extension as calls begin and end.
+/// The call notes D-Bus service: the user starts, pauses and stops a recording from the Call page; the extension
+/// stops it when the call ends.
 pub struct CallNotesService {
     requests: mpsc::UnboundedSender<Request>,
-    /// JSON: `{state: idle|recording|processing|done|error, file?, error?, minutes?}`.
+    /// JSON: `{state: idle|recording|paused|processing|done|error, file?, error?, minutes?}`.
     state: String,
 }
 
@@ -83,6 +86,28 @@ impl CallNotesService {
         let config: Config = serde_json::from_str(config)
             .map_err(|err| fdo::Error::InvalidArgs(format!("bad config: {err}")))?;
         self.requests.send(Request::Start(config)).ok();
+        Ok(())
+    }
+
+    /// Pauses the recording: nothing is recorded until `Resume`.
+    async fn pause(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        shell_only(connection, &header).await?;
+        self.requests.send(Request::Pause).ok();
+        Ok(())
+    }
+
+    /// Records again after `Pause`.
+    async fn resume(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        shell_only(connection, &header).await?;
+        self.requests.send(Request::Resume).ok();
         Ok(())
     }
 
@@ -137,6 +162,20 @@ pub async fn run(
                     .await;
                 }
             },
+            Request::Pause => {
+                if let Some(paused) = recording.as_mut().filter(|r| r.recorders.is_some()) {
+                    paused.pause();
+                    publish(&iface, json!({"state": "paused"})).await;
+                }
+            }
+            Request::Resume => {
+                if let Some(resumed) = recording.as_mut().filter(|r| r.recorders.is_none()) {
+                    match resumed.resume().await {
+                        Ok(()) => publish(&iface, json!({"state": "recording"})).await,
+                        Err(err) => warn!("could not record the call again: {err:#}"),
+                    }
+                }
+            }
             Request::Stop(service) => {
                 let Some(mut ended) = recording.take() else {
                     continue;
@@ -176,7 +215,8 @@ struct Recording {
     started: Instant,
     /// When it started, as the notes name it ("2026-12-23 10.05").
     when: String,
-    _recorders: [Group; 2],
+    /// The microphone's and the speakers' recorders; none while paused.
+    recorders: Option<[Group; 2]>,
 }
 
 impl Recording {
@@ -186,15 +226,45 @@ impl Recording {
             .join("call-notes")
             .join(now.timestamp().as_millisecond().to_string());
         create_private_dir(&dir)?;
-        let me = record(&dir.join("me.pcm"), false).await?;
-        let others = record(&dir.join("others.pcm"), true).await?;
-        Ok(Self {
+        for file in ["me.pcm", "others.pcm"] {
+            write_private(&dir.join(file), b"")?;
+        }
+        let mut started = Self {
             config,
             dir,
             started: Instant::now(),
             when: now.strftime("%Y-%m-%d %H.%M").to_string(),
-            _recorders: [me, others],
-        })
+            recorders: None,
+        };
+        started.resume().await?;
+        Ok(started)
+    }
+
+    /// Stops both recorders, the two files kept the same length so they stay in time with each other.
+    fn pause(&mut self) {
+        self.recorders = None;
+        let files = [self.dir.join("me.pcm"), self.dir.join("others.pcm")];
+        let longest = files
+            .iter()
+            .filter_map(|file| std::fs::metadata(file).ok())
+            .map(|meta| meta.len())
+            .max()
+            .unwrap_or(0);
+        for file in files {
+            if let Ok(out) = std::fs::OpenOptions::new().write(true).open(&file) {
+                // Padded with silence; never cut.
+                out.set_len(longest.max(out.metadata().map_or(0, |m| m.len())))
+                    .ok();
+            }
+        }
+    }
+
+    /// (Re)starts both recorders, adding to the files.
+    async fn resume(&mut self) -> anyhow::Result<()> {
+        let me = record(&self.dir.join("me.pcm"), false).await?;
+        let others = record(&self.dir.join("others.pcm"), true).await?;
+        self.recorders = Some([me, others]);
+        Ok(())
     }
 
     /// A call too short for notes: its recording goes.
@@ -211,10 +281,10 @@ impl Recording {
             dir,
             started,
             when,
-            _recorders,
+            recorders,
         } = self;
         let minutes_long = started.elapsed().as_secs().div_ceil(60);
-        drop(_recorders);
+        drop(recorders);
         let notes = write_notes(&config, &dir, &when, minutes_long).await;
         // Kept to try again by hand only when nothing came of it.
         if notes.is_ok() {
@@ -226,7 +296,6 @@ impl Recording {
 
 /// Starts `pw-record` into `file`: the default microphone, or with `speakers` what the default output plays.
 async fn record(file: &Path, speakers: bool) -> anyhow::Result<Group> {
-    write_private(file, b"")?;
     let out = std::fs::OpenOptions::new().append(true).open(file)?;
     // Tagged as Isle's own, so the island does not take it for a call; `stream.capture.sink` records the speakers.
     let properties = if speakers {
@@ -244,7 +313,7 @@ async fn record(file: &Path, speakers: bool) -> anyhow::Result<Group> {
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(Stdio::null());
-    child::spawn(&mut command).context("could not start pw-record")
+    child::spawn(&mut command).context("could not start the recorder (pw-record)")
 }
 
 /// All a helper writes to its stdout, once it has finished.
@@ -332,7 +401,7 @@ async fn write_notes(
     minutes_long: u64,
 ) -> anyhow::Result<(PathBuf, bool)> {
     if !whisper::installed() {
-        bail!("speech recognition is not set up (run isle-setup-voice)");
+        bail!("speech recognition is not set up: run isle-setup-voice --diarize");
     }
     let (mine, theirs) = (
         samples(&dir.join("me.pcm")),
@@ -340,7 +409,7 @@ async fn write_notes(
     );
     let turns = diarize(&dir.join("others.pcm")).await;
     let me = if config.me.trim().is_empty() {
-        "Saya"
+        "Me"
     } else {
         config.me.trim()
     };
@@ -362,8 +431,10 @@ async fn write_notes(
             let speaker = if is_mine {
                 me.to_owned()
             } else {
-                meeting_notes::speaker_in(&turns, span)
-                    .map_or_else(|| "Peserta".to_owned(), |n| format!("Speaker {}", n + 1))
+                meeting_notes::speaker_in(&turns, span).map_or_else(
+                    || "Participant".to_owned(),
+                    |n| format!("Speaker {}", n + 1),
+                )
             };
             lines.push(Line {
                 start_ms: (span.0 * 1000 / RATE) as u64,
@@ -390,11 +461,11 @@ async fn write_notes(
         Ok(minutes) => (minutes, true),
         Err(err) => {
             warn!("the AI did not write the call's minutes: {err:#}");
-            (format!("_MoM tidak dibuat: {err:#}_"), false)
+            (format!("_No minutes: {err:#}_"), false)
         }
     };
     let notes = format!(
-        "# Notulen {service} — {when}\n\nDurasi: ±{minutes_long} menit\n\n{}\n\n---\n\n## Transkrip\n\n{transcript}\n",
+        "# Meeting notes: {service}, {when}\n\nLength: about {minutes_long} min\n\n{}\n\n---\n\n## Transcript\n\n{transcript}\n",
         minutes.trim()
     );
     let folder = dirs::document_dir()

@@ -945,22 +945,8 @@ export class Controller {
             this._post(Alerts.recordingStarted(() => this._privacy.stopRecording())));
         // A new call is what the island opens on next, whatever was picked before.
         this._call.connect('started', () => (this._pagePickedAt = 0));
-        // Call notes: recorded by isled while the call is on, transcribed and summed up once it ends.
-        this._call.connect('started', () => {
-            this._callNotesName = this._call.name;
-            if (!this._settings.get_boolean('call-notes'))
-                return;
-            const provider = this._settings.get_string('voice-provider');
-            const modelKey = `voice-${provider}-model`;
-            this._daemon.call('callNotes', 'Start', JSON.stringify({
-                service: this._call.name,
-                me: GLib.get_real_name() || GLib.get_user_name(),
-                whisper_model: this._settings.get_string('voice-speech-model'),
-                language: this._settings.get_string('call-notes-language'),
-                provider,
-                model: this._settings.settings_schema.has_key(modelKey) ? this._settings.get_string(modelKey) : '',
-            }));
-        });
+        // Call notes: started by hand on the Call page; stopped (and written) once the call ends or its tab closes.
+        this._call.connect('started', () => (this._callNotesName = this._call.name));
         // Its service is known once its window is ("Google Meet"), which may be after it started.
         this._call.connect('changed', () => {
             if (this._call.active)
@@ -3144,7 +3130,8 @@ export class Controller {
             this._post(Alerts.callNotesReady(notes.file, notes.minutes, () =>
                 Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1))));
         } else if (notes?.state === 'error' && this._settings.get_boolean('call-notes')) {
-            this._post(Alerts.callNotesFailed(notes.error ?? ''));
+            // A notification, not only an alert: why stays readable in the notifications list.
+            Main.notify('Meeting notes could not be written', notes.error || 'See journalctl --user -u isled');
         }
     }
 

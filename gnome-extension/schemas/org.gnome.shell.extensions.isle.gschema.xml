@@ -524,7 +524,7 @@
     <key name="call-notes" type="b">
       <default>false</default>
       <summary>Write notes of calls</summary>
-      <description>While a call is on (Google Meet, Slack…), the microphone and the speakers are recorded on this computer; once it ends, who said what is transcribed and the assistant's AI (Claude Code or Codex) writes the minutes, saved in Documents/Isle Meetings. Tell the others they are recorded.</description>
+      <description>The Call page gets a Record button (with Pause and Stop): the microphone and the speakers are recorded on this computer until Stop, or until the call ends; then who said what is transcribed and the assistant's AI (Claude Code or Codex) writes the minutes, saved in Documents/Isle Meetings. Tell the others they are recorded.</description>
     </key>
     <key name="call-notes-language" type="s">
       <default>'id,jw,en'</default>

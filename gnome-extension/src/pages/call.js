@@ -269,11 +269,16 @@ class CallPage extends Page {
         this._kind.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         side.add_child(this._kind);
 
-        // Mute on the left; going to the call's window on the right, under the time.
+        // Mute and the call notes' recording on the left; going to the call's window on the right, under the time.
         const controls = new St.BoxLayout({style_class: 'isle-call-controls'});
         this._mute = this._control('isle-mic-symbolic', 'Mute', () => call.toggleMuted());
         this._show = this._control('isle-open-symbolic', 'Open call', () => this._open(), 'isle-call-open');
+        // Record (or Pause / Resume) and Stop: only by hand, and only with call notes on in Settings.
+        this._record = this._control('isle-record-symbolic', 'Record', () => this._onRecord(), 'isle-call-record');
+        this._stop = this._control('isle-stop-symbolic', 'Stop', () => this.daemon.call('callNotes', 'Stop', call.name));
         controls.add_child(this._mute.button);
+        controls.add_child(this._record.button);
+        controls.add_child(this._stop.button);
         controls.add_child(new St.Widget({x_expand: true}));
         controls.add_child(this._show.button);
         side.add_child(controls);
@@ -281,7 +286,10 @@ class CallPage extends Page {
 
         this._callChanged = call.connect('changed', () => this._update());
         this._settingsChanged = settings.connect('changed::call-preview', () => this._update());
+        this._notesChanged = settings.connect('changed::call-notes', () => this._updateNotes());
+        this.watch(['callNotes'], () => this._updateNotes());
         this._update();
+        this._updateNotes();
         this.connect('destroy', () => this._onDestroy());
     }
 
@@ -311,6 +319,49 @@ class CallPage extends Page {
         });
         button.connect('clicked', () => onClick());
         return {button, sign, text};
+    }
+
+    /** The call notes' recording: Record starts it, then the same button pauses and resumes it. */
+    _onRecord() {
+        const state = this.daemon.state.callNotes?.state;
+        if (state === 'recording') {
+            this.daemon.call('callNotes', 'Pause');
+        } else if (state === 'paused') {
+            this.daemon.call('callNotes', 'Resume');
+        } else {
+            const settings = this._settings;
+            const provider = settings.get_string('voice-provider');
+            const modelKey = `voice-${provider}-model`;
+            this.daemon.call('callNotes', 'Start', JSON.stringify({
+                service: this._call.name,
+                me: GLib.get_real_name() || GLib.get_user_name(),
+                whisper_model: settings.get_string('voice-speech-model'),
+                language: settings.get_string('call-notes-language'),
+                provider,
+                model: settings.settings_schema.has_key(modelKey) ? settings.get_string(modelKey) : '',
+            }));
+        }
+    }
+
+    /** The recording's buttons as isled's state says: Record; Pause and Stop; Resume and Stop; or "Processing…". */
+    _updateNotes() {
+        const on = this._settings.get_boolean('call-notes');
+        const state = this.daemon.state.callNotes?.state ?? 'idle';
+        const recording = state === 'recording', paused = state === 'paused', busy = state === 'processing';
+        this._record.button.visible = on;
+        this._stop.button.visible = on && (recording || paused);
+        const [sign, caption] = recording ? ['isle-pause-symbolic', 'Pause']
+            : paused ? ['isle-record-symbolic', 'Resume']
+                : busy ? ['isle-record-symbolic', 'Processing…'] : ['isle-record-symbolic', 'Record'];
+        this._record.sign.gicon = icon(sign);
+        this._record.text.text = caption;
+        this._record.button.accessible_name = recording ? 'Pause the recording' : paused ? 'Resume the recording'
+            : busy ? 'Writing the meeting notes' : 'Record the call for meeting notes';
+        setEnabled(this._record.button, !busy);
+        if (recording)
+            this._record.button.add_style_pseudo_class('checked');
+        else
+            this._record.button.remove_style_pseudo_class('checked');
     }
 
     /** Raises the call's window and closes the island. */
@@ -395,5 +446,6 @@ class CallPage extends Page {
     _onDestroy() {
         this._call.disconnect(this._callChanged);
         this._settings.disconnect(this._settingsChanged);
+        this._settings.disconnect(this._notesChanged);
     }
 });

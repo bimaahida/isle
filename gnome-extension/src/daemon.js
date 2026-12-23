@@ -126,6 +126,8 @@ const INTERFACES = {
     callNotes: {
         xml: node('CallNotes1', `
             <method name="Start"><arg name="config" type="s" direction="in"/></method>
+            <method name="Pause"/>
+            <method name="Resume"/>
             <method name="Stop"><arg name="service" type="s" direction="in"/></method>
             <property name="State" type="s" access="read"/>`),
         properties: {State: 'callNotes'},
