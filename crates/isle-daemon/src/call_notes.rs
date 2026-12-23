@@ -2,8 +2,8 @@
 // Copyright (C) 2026 zickrian
 
 //! Call notes: while a call (Google Meet, Slack…) is on, the microphone (the user) and what the speakers play (the
-//! others) are recorded apart; once it ends, the others are told apart (`isle-diarize`), everything is transcribed
-//! (Gemini 3.5 Transcribe, Indonesian, Javanese and English) and the AI writes the minutes. The notes go to
+//! others) are recorded apart; once it ends, Gemini 3.5 Transcribe transcribes them (Indonesian, Javanese and
+//! English), telling the others apart, and the AI writes the minutes. The notes go to
 //! `~/Documents/Isle Meetings`; the recordings are deleted once they are written.
 
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use isle_core::meeting_notes::{self, Line, RATE, Span};
+use isle_core::meeting_notes::{self, Line, RATE};
 use log::{info, warn};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -355,56 +355,6 @@ fn samples(file: &Path) -> Vec<i16> {
         .collect()
 }
 
-/// `isle-diarize` beside isled, else on the PATH.
-fn diarizer() -> Option<PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join("isle-diarize")));
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    beside
-        .into_iter()
-        .chain(std::env::split_paths(&path).map(|dir| dir.join("isle-diarize")))
-        .find(|path| path.is_file())
-}
-
-/// Who speaks when among the others: `(start_s, end_s, speaker)`. None when `isle-diarize` or its models are
-/// missing, or it failed: the others are then one "Peserta".
-async fn diarize(recording: &Path) -> Vec<(f32, f32, i32)> {
-    let Some(program) = diarizer() else {
-        info!("isle-diarize is not installed: the others in the call are not told apart");
-        return Vec::new();
-    };
-    let mut command = Command::new(program);
-    command
-        .arg(recording)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let output = match child::spawn(&mut command) {
-        Ok(mut group) => output_of(&mut group).await,
-        Err(err) => Err(err),
-    };
-    let reply: Value = output
-        .ok()
-        .and_then(|out| serde_json::from_slice(&out).ok())
-        .unwrap_or_default();
-    if let Some(error) = reply["error"].as_str() {
-        warn!("could not tell the others in the call apart: {error}");
-    }
-    reply
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|turn| {
-            Some((
-                turn[0].as_f64()? as f32,
-                turn[1].as_f64()? as f32,
-                turn[2].as_i64()? as i32,
-            ))
-        })
-        .collect()
-}
-
 /// Transcribes both recordings and writes the notes, with the minutes when the AI could write them (returned too, to
 /// copy).
 async fn write_notes(
@@ -422,7 +372,6 @@ async fn write_notes(
         samples(&dir.join("me.pcm")),
         samples(&dir.join("others.pcm")),
     );
-    let turns = diarize(&dir.join("others.pcm")).await;
     let me = if config.me.trim().is_empty() {
         "Me"
     } else {
@@ -441,39 +390,35 @@ async fn write_notes(
         .filter(|term| !term.is_empty())
         .map(str::to_owned)
         .collect();
-    // What to transcribe: your utterances; the others' turns as the diarizer found them (one person each), else
-    // their utterances.
-    let mut stretches: Vec<(&[i16], Span, String, bool)> = meeting_notes::utterances(&mine)
-        .into_iter()
-        .map(|span| (mine.as_slice(), span, me.to_owned(), true))
-        .collect();
-    let theirs_spans: Vec<(Span, String)> = if turns.is_empty() {
-        meeting_notes::utterances(&theirs)
-            .into_iter()
-            .map(|span| (span, "Participant".to_owned()))
-            .collect()
-    } else {
-        meeting_notes::turn_spans(&turns, theirs.len())
-            .into_iter()
-            .map(|(span, n)| (span, format!("Speaker {}", n + 1)))
-            .collect()
-    };
-    stretches.extend(
-        theirs_spans
-            .into_iter()
-            .map(|(span, speaker)| (theirs.as_slice(), span, speaker, false)),
-    );
+    // Yours: each thing said, with the vocabulary (which Gemini cannot take when it tells speakers apart).
     let mut lines = Vec::new();
-    for (audio, span, speaker, mine) in stretches {
-        let audio = meeting_notes::normalized(&audio[span.0..span.1]);
-        let text = gemini(key, gemini_request(&audio, &languages, &terms)).await?;
+    for span in meeting_notes::utterances(&mine) {
+        let audio = meeting_notes::normalized(&mine[span.0..span.1]);
+        let answer = gemini(key, gemini_request(&audio, &languages, &terms, false)).await?;
         lines.push(Line {
             start_ms: (span.0 * 1000 / RATE) as u64,
             end_ms: (span.1 * 1000 / RATE) as u64,
-            speaker,
-            text,
-            mine,
+            speaker: me.to_owned(),
+            text: gemini_text(&answer).unwrap_or_default(),
+            mine: true,
         });
+    }
+    // The others': whole, Gemini telling them apart, in pieces as long as it takes.
+    if !meeting_notes::utterances(&theirs).is_empty() {
+        let theirs = meeting_notes::normalized(&theirs);
+        for (n, piece) in theirs.chunks(GEMINI_PIECE).enumerate() {
+            let answer = gemini(key, gemini_request(piece, &languages, &[], true)).await?;
+            let offset_ms = (n * GEMINI_PIECE * 1000 / RATE) as u64;
+            lines.extend(gemini_turns(&answer).into_iter().map(
+                |(start_ms, end_ms, speaker, text)| Line {
+                    start_ms: offset_ms + start_ms,
+                    end_ms: offset_ms + end_ms,
+                    speaker: format!("Speaker {speaker}"),
+                    text,
+                    mine: false,
+                },
+            ));
+        }
     }
     let lines = meeting_notes::merge(lines);
     if lines.is_empty() {
@@ -513,18 +458,22 @@ async fn write_notes(
 
 /// Gemini's speech-to-text model; the stretches are cut and told apart here, so it only hears.
 const GEMINI_MODEL: &str = "gemini-3.5-transcribe";
-const GEMINI_TIMEOUT: Duration = Duration::from_secs(120);
+const GEMINI_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// The longest audio Gemini tells speakers apart in, at once (it takes 30 minutes).
+// ponytail: each piece numbers its speakers anew, so past 25 minutes "Speaker 1" may be another person; the minutes'
+// AI names them from the talk. Upload the whole call (Files API) if Gemini ever diarizes longer audio.
+const GEMINI_PIECE: usize = 25 * 60 * RATE;
 
 /// How long to wait before each retry of a request Gemini could not answer (network, 429, 5xx).
 const GEMINI_RETRIES: [u64; 3] = [2, 4, 8];
 
-/// What Gemini hears in a request, retried when it is busy or unreachable; a refusal (bad key, bad request) is final.
-async fn gemini(key: &str, body: Value) -> anyhow::Result<String> {
+/// Gemini's answer to a request, retried when it is busy or unreachable; a refusal (bad key, bad request) is final.
+async fn gemini(key: &str, body: Value) -> anyhow::Result<Value> {
     let body = std::sync::Arc::new(body);
     for wait in GEMINI_RETRIES.into_iter().map(Some).chain([None]) {
         let (key, request) = (key.to_owned(), body.clone());
         match tokio::task::spawn_blocking(move || gemini_call(&key, &request)).await? {
-            Ok(text) => return Ok(text),
+            Ok(answer) => return Ok(answer),
             Err(Failure::Again(err)) => match wait {
                 Some(seconds) => {
                     warn!("{err:#}; again in {seconds} s");
@@ -558,10 +507,21 @@ fn gemini_languages(language: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// The Interactions API request transcribing `audio` (16 kHz mono) as a WAV file.
-fn gemini_request(audio: &[i16], languages: &[&str], vocabulary: &[String]) -> Value {
+/// The Interactions API request transcribing `audio` (16 kHz mono) as a WAV file; with `speakers`, word by word, each
+/// word's speaker told.
+fn gemini_request(
+    audio: &[i16],
+    languages: &[&str],
+    vocabulary: &[String],
+    speakers: bool,
+) -> Value {
     use base64::Engine;
-    let mut config = json!({"mode": "smart", "language_codes": languages});
+    let mode = if speakers {
+        json!({"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]})
+    } else {
+        json!("smart")
+    };
+    let mut config = json!({"mode": mode, "language_codes": languages});
     if !vocabulary.is_empty() {
         config["custom_vocabulary"] = json!(vocabulary);
     }
@@ -600,7 +560,7 @@ fn wav(audio: &[i16]) -> Vec<u8> {
     file
 }
 
-fn gemini_call(key: &str, body: &Value) -> Result<String, Failure> {
+fn gemini_call(key: &str, body: &Value) -> Result<Value, Failure> {
     let mut reply = crate::http::post(
         "https://generativelanguage.googleapis.com/v1beta/interactions",
         GEMINI_TIMEOUT,
@@ -621,22 +581,20 @@ fn gemini_call(key: &str, body: &Value) -> Result<String, Failure> {
             Failure::Final(err)
         });
     }
-    gemini_text(&answer)
-        .with_context(|| format!("Gemini answered no transcript: {answer}"))
-        .map_err(Failure::Final)
+    if gemini_text(&answer).is_none() {
+        return Err(Failure::Final(anyhow::anyhow!(
+            "Gemini answered no transcript: {answer}"
+        )));
+    }
+    Ok(answer)
 }
 
 /// The transcript in an interaction: the text its model output says; none at all when it heard no speech.
 fn gemini_text(answer: &Value) -> Option<String> {
-    let Some(steps) = answer["steps"].as_array() else {
+    if answer["steps"].as_array().is_none() {
         return (answer["status"] == "completed").then(String::new);
-    };
-    let text: String = steps
-        .iter()
-        .filter(|step| step["type"] == "model_output")
-        .filter_map(|step| step["content"].as_array())
-        .flatten()
-        .filter(|part| part["type"] == "text")
+    }
+    let text: String = gemini_outputs(answer)
         .filter_map(|part| part["text"].as_str())
         .collect();
     Some(text.trim().to_owned())
@@ -723,6 +681,71 @@ async fn ask(provider: Provider, model: &str, prompt: &str) -> anyhow::Result<St
         bail!("{} answered nothing", provider.name());
     }
     Ok(text)
+}
+
+/// The texts of an interaction's model output, with their words.
+fn gemini_outputs(answer: &Value) -> impl Iterator<Item = &Value> {
+    answer["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| step["type"] == "model_output")
+        .filter_map(|step| step["content"].as_array())
+        .flatten()
+        .filter(|part| part["type"] == "text")
+}
+
+/// Who said what when in a diarized interaction: `(start_ms, end_ms, speaker from 1, text)`, a turn for each run of
+/// words by one speaker; speakers numbered as they first speak.
+fn gemini_turns(answer: &Value) -> Vec<(u64, u64, usize, String)> {
+    let ms = |offset: &Value| {
+        offset
+            .as_str()
+            .and_then(|it| it.strip_suffix('s')?.parse::<f64>().ok())
+            .map_or(0, |seconds| (seconds * 1000.0) as u64)
+    };
+    let mut speakers: Vec<String> = Vec::new();
+    let mut turns: Vec<(u64, u64, usize, usize, usize, &str)> = Vec::new();
+    for part in gemini_outputs(answer) {
+        let text = part["text"].as_str().unwrap_or_default();
+        let words = part["annotations"].as_array().into_iter().flatten();
+        for word in words.filter(|word| word["type"] == "word_info") {
+            let who = word["speaker"].as_str().unwrap_or_default().to_owned();
+            let speaker = match speakers.iter().position(|known| *known == who) {
+                Some(index) => index + 1,
+                None => {
+                    speakers.push(who);
+                    speakers.len()
+                }
+            };
+            let (from, to) = (
+                word["start_index"].as_u64().unwrap_or(0) as usize,
+                word["end_index"].as_u64().unwrap_or(0) as usize,
+            );
+            match turns.last_mut() {
+                Some(turn) if turn.2 == speaker && std::ptr::eq(turn.5, text) => {
+                    turn.1 = ms(&word["end_offset"]);
+                    turn.4 = to;
+                }
+                _ => turns.push((
+                    ms(&word["start_offset"]),
+                    ms(&word["end_offset"]),
+                    speaker,
+                    from,
+                    to,
+                    text,
+                )),
+            }
+        }
+    }
+    turns
+        .into_iter()
+        .map(|(start, end, speaker, from, to, text)| {
+            let said = text.get(from..to).unwrap_or_default().trim().to_owned();
+            (start, end, speaker, said)
+        })
+        .filter(|turn| !turn.3.is_empty())
+        .collect()
 }
 
 #[cfg(test)]

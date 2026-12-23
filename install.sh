@@ -50,14 +50,12 @@ install_service() {
 
 SHELF=0
 WHISPER=0
-DIARIZE=0
 # -f, not -x: unpacked where files cannot run (a /tmp mounted noexec), they still install.
 if [ -f bin/isled ]; then
     # A release package: the programs come built.
     BUILT=bin
     [ -f bin/isle-shelf ] && SHELF=1
     [ -f bin/isle-whisper ] && WHISPER=1
-    [ -f bin/isle-diarize ] && DIARIZE=1
 else
     BUILT=target/release
     step "Building isled"
@@ -93,15 +91,6 @@ else
         echo "cmake or a C++ compiler not found: skipping isle-whisper (the voice assistant's speech recognition)."
         echo "Install them with 'sudo apt install cmake g++ libclang-dev' and run this script again."
     fi
-    # Call notes' speaker separation: sherpa-onnx, its prebuilt libraries downloaded by cargo (no cmake).
-    step "Building isle-diarize"
-    # sherpa-rs copies its libraries into target/release/deps, which a fresh checkout does not have yet.
-    mkdir -p target/release/deps
-    if cargo build --release -p isle-diarize; then
-        DIARIZE=1
-    else
-        echo "isle-diarize did not build: call notes will not tell the others in a call apart."
-    fi
 fi
 
 step "Installing binaries to $BINDIR"
@@ -113,13 +102,6 @@ if [ "$SHELF" = 1 ]; then
 fi
 if [ "$WHISPER" = 1 ]; then
     put "$BUILT/isle-whisper" "$BINDIR/isle-whisper"
-fi
-if [ "$DIARIZE" = 1 ]; then
-    # Its sherpa-onnx libraries go in ~/.local/lib/isle, where it looks for them ($ORIGIN/../lib/isle).
-    for lib in libsherpa-onnx-c-api.so libonnxruntime.so; do
-        put "$BUILT/$lib" "$BINDIR/../lib/isle/$lib"
-    done
-    put "$BUILT/isle-diarize" "$BINDIR/isle-diarize"
 fi
 
 step "Installing services"

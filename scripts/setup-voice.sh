@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 zickrian
 # Sets up speech recognition for Isle's voice assistant: downloads the whisper.cpp model, checking its SHA-256.
-# Usage: isle-setup-voice [tiny|base|small|medium|large-v3-turbo] [--remove-old] [--diarize]
+# Usage: isle-setup-voice [tiny|base|small|medium|large-v3-turbo] [--remove-old]
 #   The model given (then also chosen in Settings → Assistant), else the one chosen there, else small.
 #   --remove-old  also deletes what the older Python setup left: its venv and faster-whisper models.
-#   --diarize     downloads the call notes' speaker models (44 MB), which tell the people in a call apart; without a
-#                 model given, only them (call notes need no speech model: Gemini transcribes them).
 set -euo pipefail
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/isle"
@@ -27,13 +25,11 @@ fail() { printf 'isle-setup-voice: %s\n' "$*" >&2; exit 1; }
 MODEL=""
 GIVEN=0
 REMOVE_OLD=0
-DIARIZE=0
 for arg in "$@"; do
     case "$arg" in
         tiny | base | small | medium | large-v3-turbo) MODEL="$arg" GIVEN=1 ;;
         --remove-old) REMOVE_OLD=1 ;;
-        --diarize) DIARIZE=1 ;;
-        -h | --help) sed -n '4,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        -h | --help) sed -n '4,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) fail "unknown argument '$arg' (a model is tiny, base, small, medium or large-v3-turbo)" ;;
     esac
 done
@@ -84,26 +80,9 @@ fetch() {
 }
 
 mkdir -p "$MODELS"
-if [ "$GIVEN" = 1 ] || [ "$DIARIZE" = 0 ]; then
-    step "Downloading the '$MODEL' speech model ($((SIZE / 1000000)) MB) to $MODELS"
-    fetch "$WHISPER_URL/$FILE" "$FILE" "$SHA"
-    fetch "$VAD_URL/$VAD_FILE" "$VAD_FILE" "$VAD_SHA"
-fi
-# The call notes' speaker models (sherpa-onnx's): pyannote's segmentation, and 3D-Speaker's voice embedding.
-if [ "$DIARIZE" = 1 ]; then
-    SHERPA_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download"
-    SEG_DIR=sherpa-onnx-pyannote-segmentation-3-0
-    step "Downloading the call notes' speaker models (44 MB) to $MODELS/diarize"
-    mkdir -p "$MODELS/diarize"
-    fetch "$SHERPA_URL/speaker-segmentation-models/$SEG_DIR.tar.bz2" "diarize/$SEG_DIR.tar.bz2" \
-        24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488
-    tar -xjf "$MODELS/diarize/$SEG_DIR.tar.bz2" -C "$MODELS/diarize" "$SEG_DIR/model.onnx" ||
-        fail "could not unpack $SEG_DIR.tar.bz2 (it needs bzip2)."
-    mv -f "$MODELS/diarize/$SEG_DIR/model.onnx" "$MODELS/diarize/segmentation.onnx"
-    rmdir "$MODELS/diarize/$SEG_DIR"
-    fetch "$SHERPA_URL/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx" \
-        diarize/embedding.onnx f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498
-fi
+step "Downloading the '$MODEL' speech model ($((SIZE / 1000000)) MB) to $MODELS"
+fetch "$WHISPER_URL/$FILE" "$FILE" "$SHA"
+fetch "$VAD_URL/$VAD_FILE" "$VAD_FILE" "$VAD_SHA"
 # isled runs the model chosen in Settings, so a model named here becomes that choice.
 if [ "$GIVEN" = 1 ]; then
     if { gsettings --schemadir "$SCHEMAS" set org.gnome.shell.extensions.isle voice-speech-model "$MODEL" ||

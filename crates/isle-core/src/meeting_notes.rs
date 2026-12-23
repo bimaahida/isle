@@ -74,37 +74,6 @@ pub fn utterances(samples: &[i16]) -> Vec<Span> {
         .collect()
 }
 
-/// The stretches to transcribe from the diarizer's turns (`(start_s, end_s, speaker)`), each one person's: their
-/// turns in a row joined while under [`JOIN_GAP`] apart and [`MAX_LEN`] long, longer turns cut, each padded.
-pub fn turn_spans(turns: &[(f32, f32, i32)], len: usize) -> Vec<(Span, i32)> {
-    let at = |seconds: f32| ((seconds.max(0.0) * RATE as f32) as usize).min(len);
-    let mut sorted = turns.to_vec();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut spans: Vec<(Span, i32)> = Vec::new();
-    for (start, end, speaker) in sorted {
-        let (mut from, to) = (at(start), at(end));
-        while from < to {
-            let piece = (from, to.min(from + MAX_LEN));
-            match spans.last_mut() {
-                Some(((last_start, last_end), who))
-                    if *who == speaker
-                        && piece.0 <= *last_end + JOIN_GAP
-                        && piece.1 - *last_start <= MAX_LEN =>
-                {
-                    *last_end = (*last_end).max(piece.1);
-                }
-                _ => spans.push((piece, speaker)),
-            }
-            from = piece.1;
-        }
-    }
-    spans
-        .into_iter()
-        .filter(|((start, end), _)| end - start >= MIN_LEN)
-        .map(|((start, end), speaker)| ((start.saturating_sub(PAD), (end + PAD).min(len)), speaker))
-        .collect()
-}
-
 /// `samples` made louder so their peak is near full scale (never quieter, at most 20×): a quiet microphone
 /// heard as clearly as a loud one.
 pub fn normalized(samples: &[i16]) -> Vec<i16> {
@@ -222,9 +191,13 @@ pub fn minutes_prompt(
     };
     format!(
         "Below is an automatic transcript of a meeting on {service} ({date}, about {minutes} minutes). It may mix \
-Indonesian, Javanese and English. \"{me}\" made the recording and is the reader of these minutes (\"you\"); \
-\"Speaker N\" are the others, told apart by voice automatically (it can be wrong). The transcript comes from speech \
-recognition, so some words may be misheard.{vocabulary}
+Indonesian, Javanese and English. \"{me}\" made the recording and reads these minutes; \"Speaker N\" are the \
+others, told apart by voice automatically (it can be wrong). The transcript comes from speech recognition, so some \
+words may be misheard.{vocabulary}
+
+Name people: work out who each Speaker N is from the talk (someone greeted or addressed by name, introducing \
+themselves, answering when called, saying what they own) and use that name everywhere, for {me} too. Write \
+\"Speaker N\" only where a name cannot be worked out.
 
 Write the Minutes of Meeting in English, in Markdown, to paste into Slack. Bold section titles on their own line \
 (**Title**, never # headings), short points (- ), **bold** for the few words that matter most, tables where a \
@@ -233,7 +206,8 @@ with nothing to say:
 
 **<A short title for the meeting>**
 **{date} | {minutes} minutes**
-Participants: <names, \"Speaker N\" where no name can be inferred from the conversation>, and you.
+Participants: <{me}, then each other person by name; those who cannot be named counted at the end, e.g. \
+\"and 2 others\"; never a list of Speaker N>
 
 **TL;DR**
 <2 or 3 sentences: what the meeting was about and where it stands, the key open risk in **bold**.>
@@ -331,30 +305,6 @@ mod tests {
         assert!(spans.iter().all(|(s, e)| e - s <= MAX_LEN + 2 * PAD));
         assert!(utterances(&[]).is_empty());
         assert!(utterances(&tone(5.0, 0)).is_empty());
-    }
-
-    #[test]
-    fn transcribes_each_persons_turns_whole() {
-        let len = 120 * RATE;
-        // Speaker 0 twice with a breath between, speaker 1, then speaker 0 for 40 s, cut for Whisper.
-        let turns = [
-            (1.0, 4.0, 0),
-            (5.0, 9.0, 0),
-            (9.5, 12.0, 1),
-            (20.0, 60.0, 0),
-            (70.0, 70.2, 1),
-        ];
-        let spans = turn_spans(&turns, len);
-        let seconds: Vec<(f32, f32, i32)> = spans
-            .iter()
-            .map(|((s, e), who)| (*s as f32 / RATE as f32, *e as f32 / RATE as f32, *who))
-            .collect();
-        assert_eq!(seconds.len(), 4, "{seconds:?}");
-        assert_eq!(seconds[0], (0.8, 9.2, 0));
-        assert_eq!(seconds[1].2, 1);
-        assert!(spans.iter().all(|((s, e), _)| e - s <= MAX_LEN + 2 * PAD));
-        // The 0.2 s at 70 s is too short to be speech.
-        assert!(seconds.iter().all(|(s, _, _)| *s < 69.0));
     }
 
     #[test]

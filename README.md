@@ -144,10 +144,9 @@ compiler only to build `isle-whisper`, which an installed Isle may already have)
 ```sh
 git clone https://github.com/bimaahida/isle.git
 cd isle && ./install.sh
-isle-setup-voice --diarize   # the call notes' speaker models; add your Gemini API key in Settings → Calls
 ```
 
-Then log out and back in, and turn on **Settings → Calls → Meeting notes**.
+Then log out and back in, turn on **Settings → Calls → Meeting notes** and add your Gemini API key there.
 
 ### Other ways to install on Linux
 
@@ -262,16 +261,15 @@ Slack, Zoom, Teams…), press **Record** on the island's Call page: isled record
 what its speakers play (the others), each apart, in a private folder. **Pause** and **Resume** leave out what you
 want left out. It stops with **Stop**, or by itself when the call ends or its tab closes. Then:
 
-1. `isle-diarize` tells the others apart (sherpa-onnx: pyannote's segmentation and a speaker embedding), as
-   Speaker 1, 2…;
-2. Google's Gemini 3.5 Transcribe (`gemini-3.5-transcribe`) transcribes each thing said, in Indonesian, Javanese and
-   English (`call-notes-language`, `id,jw,en`), with the API key from Google AI Studio you add in **Settings → Calls**;
-   a request Gemini is too busy for, or cannot be reached, is tried again three times;
-3. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes in English: who took
-   part, with names it can tell from the talk, a summary, decisions, action items with who does them, open questions.
+1. Google's Gemini 3.5 Transcribe (`gemini-3.5-transcribe`) transcribes it, in Indonesian, Javanese and English
+   (`call-notes-language`, `id,jw,en`), with the API key from Google AI Studio you add in **Settings → Calls**: what
+   you say thing by thing, with the meeting vocabulary; the others' track whole (in 25-minute pieces), Gemini telling
+   them apart as Speaker 1, 2…. A request Gemini is too busy for, or cannot be reached, is tried again three times;
+2. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes in English: who took
+   part, each Speaker named where the talk tells who they are, a summary, decisions, action items with who does them, open questions.
 
 The notes, minutes then transcript, go to `~/Documents/Isle Meetings/`; the recordings are deleted once they are
-written. It needs a Gemini API key and the speaker models: `isle-setup-voice --diarize`. Tell the others in the
+written. It needs a Gemini API key. Tell the others in the
 call that it is recorded. With no headphones the microphone also hears the others: what it repeats of them is
 dropped.
 
@@ -296,8 +294,7 @@ only for:
 - **The assistant**, when you use it: requests go to the AI you picked, and may include a web search by it. A Spotify
   link it suggests is checked with Spotify first.
 - **OpenCode Go's model list**, only with an OpenCode Go sign-in.
-- **The speech model**, downloaded once from Hugging Face when you set up voice; the call notes' speaker models, once
-  from sherpa-onnx's GitHub releases, with `isle-setup-voice --diarize`.
+- **The speech model**, downloaded once from Hugging Face when you set up voice.
 - **A call's minutes**, when call notes are on: the call's transcript goes to Claude Code or Codex. The recordings
   are deleted once the notes are written; what was said in them goes, piece by piece, to Google's Gemini API with
   your key, to be transcribed.
@@ -337,11 +334,9 @@ while the files tray is open and for 20 seconds after, speech recognition only w
 |---|---|
 | `isled` and `isle-shelf` | 8.8 MB |
 | `isle-whisper`, speech recognition (most of it graphics card code) | 29 MB |
-| `isle-diarize` and its sherpa-onnx libraries, for call notes | 21 MB |
 | The extension | 2.2 MB |
 | The Inter typeface | 0.9 MB |
 | The `small` speech model, only once set up | 265 MB |
-| The call notes' speaker models, only once set up | 44 MB |
 | Cache (`~/.cache/isle`) | About 100 KB for each song's cover |
 | The setup for Windows, to download | 4.4 MB |
 
@@ -455,7 +450,6 @@ extension only draws, and the rest lives in Rust behind a D-Bus API. On Windows,
 | `crates/isle-daemon` | `isled`, the D-Bus service: music, the assistant, AI usage, AI agents, meetings, call notes, updates |
 | `crates/isle-shelf` | The files tray's drag-and-drop window |
 | `crates/isle-whisper` | Speech recognition: whisper.cpp, through Vulkan or on the processor |
-| `crates/isle-diarize` | Who speaks when in a call's recording: sherpa-onnx (pyannote segmentation, a speaker embedding) |
 | `crates/isle-windows` | Isle for Windows, drawn by Windows' own compositor |
 | `gnome-extension` | The GNOME Shell extension |
 | `tests/extension` | Tests of the extension's GNOME-free parts |
