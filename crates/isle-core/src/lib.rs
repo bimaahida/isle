@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod app_usage;
 pub mod battery;
+pub mod bluetooth;
 pub mod calendar;
 pub mod clipboard;
 pub mod lrc;

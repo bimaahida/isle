@@ -75,13 +75,14 @@ pub fn appearance_icon(appearance: u32) -> Option<&'static str> {
 pub fn device_icon(name: &str) -> &'static str {
     // OWN_ICONS' keys a device's kind can have, longest first as `ownName` tries them; a "-symbolic" at the end, and
     // a part after a key (BlueZ's "camera-video"), go by the key.
-    const OWN: [(&str, &str); 13] = [
+    const OWN: [(&str, &str); 14] = [
         ("network-wireless", "isle-wifi-symbolic"),
         ("audio-headphones", "isle-headphones-symbolic"),
         ("audio-speakers", "isle-speaker-device-symbolic"),
         ("input-keyboard", "isle-keyboard-symbolic"),
         ("video-display", "isle-display-symbolic"),
         ("audio-headset", "isle-headphones-symbolic"),
+        ("audio-earbuds", "isle-earbuds-symbolic"),
         ("input-gaming", "isle-gamepad-symbolic"),
         ("input-tablet", "isle-tablet-symbolic"),
         ("input-mouse", "isle-mouse-symbolic"),
