@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use isle_core::battery::DeviceBatteries;
-use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
+use zbus::fdo::{DBusProxy, ObjectManagerProxy, PropertiesProxy};
 use zbus::message::Type as MessageType;
 use zbus::names::InterfaceName;
 use zbus::object_server::InterfaceRef;
@@ -40,22 +40,17 @@ pub async fn watch(system: Connection, iface: InterfaceRef<SystemService>) -> an
         properties_changed(&system, BATTERY).await?,
     );
     let mut added = manager.receive_interfaces_added().await?;
+    // A device BlueZ forgets (unpaired) goes without a `Connected` change.
+    let mut removed = manager.receive_interfaces_removed().await?;
+    // bluetoothd restarting (or stopping) drops every connection without a `Connected` change either: the
+    // list is read again whenever org.bluez changes hands.
+    let mut restarted = DBusProxy::new(&system)
+        .await?
+        .receive_name_owner_changed_with_args(&[(0, BLUEZ)])
+        .await?;
 
     // Devices that were already connected when Isle started.
-    let mut connected = Vec::new();
-    for (path, interfaces) in manager.get_managed_objects().await? {
-        let is_connected = interfaces
-            .get(DEVICE)
-            .and_then(|props| props.get("Connected"))
-            .and_then(|v| bool::try_from(v).ok())
-            .unwrap_or(false);
-        if is_connected {
-            // One device that cannot be read must not cost us the others.
-            if let Ok(device) = read_device(&system, &path).await {
-                connected.push(device);
-            }
-        }
-    }
+    let connected = connected_devices(&system, &manager).await;
     publish(&iface, |state| state.bluetooth = connected, None).await;
     let generations = Generations::default();
     let mut lows = DeviceBatteries::default();
@@ -95,9 +90,45 @@ pub async fn watch(system: Connection, iface: InterfaceRef<SystemService>) -> an
                     set_battery(&iface, &mut lows, args.object_path().as_str(), percent).await;
                 }
             }
+            Some(signal) = removed.next() => {
+                let Ok(args) = signal.args() else { continue };
+                if args.interfaces().iter().any(|name| name.as_str() == DEVICE) {
+                    let path = args.object_path().to_owned();
+                    lows.forget(path.as_str());
+                    connection_changed(&system, &iface, &generations, path.into(), false).await;
+                }
+            }
+            Some(_) = restarted.next() => {
+                // Connections in flight are no longer current.
+                generations.lock().unwrap_or_else(|e| e.into_inner()).values_mut().for_each(|g| *g += 1);
+                let connected = connected_devices(&system, &manager).await;
+                publish(&iface, |state| state.bluetooth = connected, None).await;
+            }
             else => return Ok(()),
         }
     }
+}
+
+/// The devices BlueZ has connected now; none while bluetoothd is not running.
+async fn connected_devices(
+    system: &Connection,
+    manager: &ObjectManagerProxy<'_>,
+) -> Vec<BluetoothDevice> {
+    let mut connected = Vec::new();
+    for (path, interfaces) in manager.get_managed_objects().await.unwrap_or_default() {
+        let is_connected = interfaces
+            .get(DEVICE)
+            .and_then(|props| props.get("Connected"))
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false);
+        if is_connected {
+            // One device that cannot be read must not cost us the others.
+            if let Ok(device) = read_device(system, &path).await {
+                connected.push(device);
+            }
+        }
+    }
+    connected
 }
 
 /// BlueZ's `PropertiesChanged` signals for `interface`.
