@@ -642,9 +642,11 @@ fn gemini_call(key: &str, body: &Value) -> anyhow::Result<String> {
     gemini_text(&answer).with_context(|| format!("Gemini answered no transcript: {answer}"))
 }
 
-/// The transcript in an interaction: the text its model output says.
+/// The transcript in an interaction: the text its model output says; none at all when it heard no speech.
 fn gemini_text(answer: &Value) -> Option<String> {
-    let steps = answer["steps"].as_array()?;
+    let Some(steps) = answer["steps"].as_array() else {
+        return (answer["status"] == "completed").then(String::new);
+    };
     let text: String = steps
         .iter()
         .filter(|step| step["type"] == "model_output")
@@ -768,5 +770,10 @@ mod tests {
         ]});
         assert_eq!(gemini_text(&answer).as_deref(), Some("Halo semua."));
         assert_eq!(gemini_text(&json!({})), None);
+        // Silence: done, and nothing said.
+        assert_eq!(
+            gemini_text(&json!({"status": "completed"})).as_deref(),
+            Some("")
+        );
     }
 }
