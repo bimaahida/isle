@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 zickrian
 # Sets up speech recognition for Isle's voice assistant: downloads the whisper.cpp model, checking its SHA-256.
-# Usage: isle-setup-voice [tiny|base|small|medium] [--remove-old] [--diarize]
+# Usage: isle-setup-voice [tiny|base|small|medium|large-v3-turbo] [--remove-old] [--diarize]
 #   The model given (then also chosen in Settings → Assistant), else the one chosen there, else small.
 #   --remove-old  also deletes what the older Python setup left: its venv and faster-whisper models.
 #   --diarize     also downloads the call notes' speaker models (44 MB), which tell the people in a call apart.
@@ -29,11 +29,11 @@ REMOVE_OLD=0
 DIARIZE=0
 for arg in "$@"; do
     case "$arg" in
-        tiny | base | small | medium) MODEL="$arg" GIVEN=1 ;;
+        tiny | base | small | medium | large-v3-turbo) MODEL="$arg" GIVEN=1 ;;
         --remove-old) REMOVE_OLD=1 ;;
         --diarize) DIARIZE=1 ;;
         -h | --help) sed -n '4,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
-        *) fail "unknown argument '$arg' (a model is tiny, base, small or medium)" ;;
+        *) fail "unknown argument '$arg' (a model is tiny, base, small, medium or large-v3-turbo)" ;;
     esac
 done
 if [ -z "$MODEL" ]; then
@@ -49,6 +49,8 @@ case "$MODEL" in
     base) set -- ggml-base-q8_0.bin c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9 81768585 ;;
     small) set -- ggml-small-q8_0.bin 49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f 264464607 ;;
     medium) set -- ggml-medium-q8_0.bin 42a1ffcbe4167d224232443396968db4d02d4e8e87e213d3ee2e03095dea6502 823369779 ;;
+    # 5-bit: smaller than medium's 8-bit, and better for Indonesian.
+    large-v3-turbo) set -- ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 574041195 ;;
     *) fail "Settings name an unknown model '$MODEL'; give one: isle-setup-voice small" ;;
 esac
 FILE="$1" SHA="$2" SIZE="$3"

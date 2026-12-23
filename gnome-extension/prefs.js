@@ -284,6 +284,7 @@ export default class IslePreferences extends ExtensionPreferences {
             ['base', 'Base (82 MB)'],
             ['small', 'Small (265 MB)'],
             ['medium', 'Medium (823 MB)'],
+            ['large-v3-turbo', 'Large v3 Turbo (574 MB, best for Indonesian)'],
         ]));
         options.push(choiceRow(settings, 'voice-language', 'Language', 'The language you speak', [
             ['', 'Any (detected)'],

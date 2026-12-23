@@ -16,12 +16,13 @@ const MIN_SPEECH: f32 = 60.0;
 const LOUDEST_OVER_NOISE: f32 = 2.0;
 /// A frame counted as speech is at least this much over the noise floor.
 const OVER_NOISE: f32 = 1.5;
-/// A pause shorter than this keeps one utterance going.
-const JOIN_GAP: usize = RATE * 800 / 1000;
+/// A pause shorter than this keeps one utterance going: Whisper hears a sentence whole, with its context, far better
+/// than its pieces.
+const JOIN_GAP: usize = RATE * 2;
 /// Shorter bursts (a cough, a click) are not speech.
 const MIN_LEN: usize = RATE * 400 / 1000;
 /// Whisper hears 30 s at a time; longer speech is cut.
-const MAX_LEN: usize = RATE * 28;
+const MAX_LEN: usize = RATE * 25;
 /// Kept around each utterance, so the first and last syllables are not cut.
 const PAD: usize = RATE * 200 / 1000;
 
@@ -73,17 +74,53 @@ pub fn utterances(samples: &[i16]) -> Vec<Span> {
         .collect()
 }
 
-/// Of the diarizer's turns (`(start_s, end_s, speaker)`), the speaker who talks most within `span`.
-pub fn speaker_in(turns: &[(f32, f32, i32)], span: Span) -> Option<i32> {
-    let (from, to) = (span.0 as f32 / RATE as f32, span.1 as f32 / RATE as f32);
-    let mut best: Option<(i32, f32)> = None;
-    for &(start, end, speaker) in turns {
-        let overlap = end.min(to) - start.max(from);
-        if overlap > 0.0 && best.is_none_or(|(_, most)| overlap > most) {
-            best = Some((speaker, overlap));
+/// The stretches to transcribe from the diarizer's turns (`(start_s, end_s, speaker)`), each one person's: their
+/// turns in a row joined while under [`JOIN_GAP`] apart and [`MAX_LEN`] long, longer turns cut, each padded.
+pub fn turn_spans(turns: &[(f32, f32, i32)], len: usize) -> Vec<(Span, i32)> {
+    let at = |seconds: f32| ((seconds.max(0.0) * RATE as f32) as usize).min(len);
+    let mut sorted = turns.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut spans: Vec<(Span, i32)> = Vec::new();
+    for (start, end, speaker) in sorted {
+        let (mut from, to) = (at(start), at(end));
+        while from < to {
+            let piece = (from, to.min(from + MAX_LEN));
+            match spans.last_mut() {
+                Some(((last_start, last_end), who))
+                    if *who == speaker
+                        && piece.0 <= *last_end + JOIN_GAP
+                        && piece.1 - *last_start <= MAX_LEN =>
+                {
+                    *last_end = (*last_end).max(piece.1);
+                }
+                _ => spans.push((piece, speaker)),
+            }
+            from = piece.1;
         }
     }
-    best.map(|(speaker, _)| speaker)
+    spans
+        .into_iter()
+        .filter(|((start, end), _)| end - start >= MIN_LEN)
+        .map(|((start, end), speaker)| ((start.saturating_sub(PAD), (end + PAD).min(len)), speaker))
+        .collect()
+}
+
+/// `samples` made louder so their peak is near full scale (never quieter, at most 20×): a quiet microphone
+/// heard as clearly as a loud one.
+pub fn normalized(samples: &[i16]) -> Vec<i16> {
+    let peak = samples
+        .iter()
+        .map(|&s| i32::from(s).abs())
+        .max()
+        .unwrap_or(0);
+    if peak == 0 {
+        return samples.to_vec();
+    }
+    let gain = (23_000.0 / peak as f32).clamp(1.0, 20.0);
+    samples
+        .iter()
+        .map(|&s| (f32::from(s) * gain).round().clamp(-32768.0, 32767.0) as i16)
+        .collect()
 }
 
 /// One thing said in the call.
@@ -287,11 +324,36 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_speaker_who_talks_most() {
-        let turns = [(0.0, 2.0, 0), (1.5, 6.0, 1), (7.0, 9.0, 0)];
-        assert_eq!(speaker_in(&turns, (RATE, 4 * RATE)), Some(1));
-        assert_eq!(speaker_in(&turns, (7 * RATE, 8 * RATE)), Some(0));
-        assert_eq!(speaker_in(&turns, (20 * RATE, 21 * RATE)), None);
+    fn transcribes_each_persons_turns_whole() {
+        let len = 120 * RATE;
+        // Speaker 0 twice with a breath between, speaker 1, then speaker 0 for 40 s, cut for Whisper.
+        let turns = [
+            (1.0, 4.0, 0),
+            (5.0, 9.0, 0),
+            (9.5, 12.0, 1),
+            (20.0, 60.0, 0),
+            (70.0, 70.2, 1),
+        ];
+        let spans = turn_spans(&turns, len);
+        let seconds: Vec<(f32, f32, i32)> = spans
+            .iter()
+            .map(|((s, e), who)| (*s as f32 / RATE as f32, *e as f32 / RATE as f32, *who))
+            .collect();
+        assert_eq!(seconds.len(), 4, "{seconds:?}");
+        assert_eq!(seconds[0], (0.8, 9.2, 0));
+        assert_eq!(seconds[1].2, 1);
+        assert!(spans.iter().all(|((s, e), _)| e - s <= MAX_LEN + 2 * PAD));
+        // The 0.2 s at 70 s is too short to be speech.
+        assert!(seconds.iter().all(|(s, _, _)| *s < 69.0));
+    }
+
+    #[test]
+    fn makes_a_quiet_recording_louder() {
+        assert_eq!(normalized(&[100, -1150, 0]), vec![2000, -23000, 0]);
+        // Never more than 20×, never quieter.
+        assert_eq!(normalized(&[10, -10]), vec![200, -200]);
+        assert_eq!(normalized(&[30000, -100]), vec![30000, -100]);
+        assert!(normalized(&[]).is_empty());
     }
 
     fn line(start: u64, speaker: &str, text: &str, mine: bool) -> Line {

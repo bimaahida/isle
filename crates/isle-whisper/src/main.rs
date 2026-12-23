@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: isle-whisper --model <tiny|base|small|medium> [--language <codes>] [--cpu]
+Usage: isle-whisper --model <tiny|base|small|medium|large-v3-turbo> [--language <codes>] [--cpu]
        isle-whisper --probe [--cpu]
   --model     the speech model, downloaded by isle-setup-voice
   --language  the languages spoken, e.g. id,en (the likeliest of them); empty: any

@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use isle_core::meeting_notes::{self, Line, RATE};
+use isle_core::meeting_notes::{self, Line, RATE, Span};
 use log::{info, warn};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -436,26 +436,40 @@ async fn write_notes(
         &config.language
     };
     let mut whisper = Whisper::start(model, language)?;
+    // What to transcribe: your utterances; the others' turns as the diarizer found them (one person each), else
+    // their utterances.
+    let mut stretches: Vec<(&[i16], Span, String, bool)> = meeting_notes::utterances(&mine)
+        .into_iter()
+        .map(|span| (mine.as_slice(), span, me.to_owned(), true))
+        .collect();
+    let theirs_spans: Vec<(Span, String)> = if turns.is_empty() {
+        meeting_notes::utterances(&theirs)
+            .into_iter()
+            .map(|span| (span, "Participant".to_owned()))
+            .collect()
+    } else {
+        meeting_notes::turn_spans(&turns, theirs.len())
+            .into_iter()
+            .map(|(span, n)| (span, format!("Speaker {}", n + 1)))
+            .collect()
+    };
+    stretches.extend(
+        theirs_spans
+            .into_iter()
+            .map(|(span, speaker)| (theirs.as_slice(), span, speaker, false)),
+    );
     let mut lines = Vec::new();
-    for (audio, is_mine) in [(&mine, true), (&theirs, false)] {
-        for span in meeting_notes::utterances(audio) {
-            let text = whisper.transcribe(&audio[span.0..span.1]).await?;
-            let speaker = if is_mine {
-                me.to_owned()
-            } else {
-                meeting_notes::speaker_in(&turns, span).map_or_else(
-                    || "Participant".to_owned(),
-                    |n| format!("Speaker {}", n + 1),
-                )
-            };
-            lines.push(Line {
-                start_ms: (span.0 * 1000 / RATE) as u64,
-                end_ms: (span.1 * 1000 / RATE) as u64,
-                speaker,
-                text,
-                mine: is_mine,
-            });
-        }
+    for (audio, span, speaker, mine) in stretches {
+        let text = whisper
+            .transcribe(&meeting_notes::normalized(&audio[span.0..span.1]))
+            .await?;
+        lines.push(Line {
+            start_ms: (span.0 * 1000 / RATE) as u64,
+            end_ms: (span.1 * 1000 / RATE) as u64,
+            speaker,
+            text,
+            mine,
+        });
     }
     drop(whisper);
     let lines = meeting_notes::merge(lines);
