@@ -185,7 +185,12 @@ pub async fn run(
                 }
                 if ended.started.elapsed() < MIN_CALL {
                     ended.discard();
-                    publish(&iface, json!({"state": "idle"})).await;
+                    // Said, not dropped quietly: Record was pressed by hand.
+                    let error = format!(
+                        "the recording was under {} seconds, so no notes were written",
+                        MIN_CALL.as_secs()
+                    );
+                    publish(&iface, json!({"state": "error", "error": error})).await;
                     continue;
                 }
                 publish(&iface, json!({"state": "processing"})).await;

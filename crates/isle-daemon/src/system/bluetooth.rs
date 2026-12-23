@@ -95,7 +95,7 @@ pub async fn watch(system: Connection, iface: InterfaceRef<SystemService>) -> an
                 if args.interfaces().iter().any(|name| name.as_str() == DEVICE) {
                     let path = args.object_path().to_owned();
                     lows.forget(path.as_str());
-                    connection_changed(&system, &iface, &generations, path.into(), false).await;
+                    connection_changed(&system, &iface, &generations, path, false).await;
                 }
             }
             Some(_) = restarted.next() => {
