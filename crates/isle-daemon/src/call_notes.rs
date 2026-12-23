@@ -30,8 +30,8 @@ use crate::store::{create_private_dir, data_dir, write_private};
 
 /// The AI has this long to write the minutes.
 const MINUTES_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-/// Calls shorter than this (a missed call, a test) leave no notes.
-const MIN_CALL: Duration = Duration::from_secs(20);
+/// Recordings shorter than this (Record pressed by mistake) leave no notes.
+const MIN_CALL: Duration = Duration::from_secs(5);
 
 /// What the extension starts a recording with: its settings at the time.
 #[derive(Debug, Default, Deserialize)]
@@ -61,7 +61,8 @@ pub enum Request {
 /// stops it when the call ends.
 pub struct CallNotesService {
     requests: mpsc::UnboundedSender<Request>,
-    /// JSON: `{state: idle|recording|paused|processing|done|error, file?, error?, minutes?}`.
+    /// JSON: `{state: idle|recording|paused|processing|done|error, file?, error?, minutes?}`; `minutes` is the
+    /// MoM's text (Slack formatting), or null when the AI wrote none.
     state: String,
 }
 
@@ -220,6 +221,8 @@ struct Recording {
     started: Instant,
     /// When it started, as the notes name it ("2026-12-23 10.05").
     when: String,
+    /// Its day, as the minutes say it ("23 December 2026").
+    date: String,
     /// The microphone's and the speakers' recorders; none while paused.
     recorders: Option<[Group; 2]>,
 }
@@ -239,6 +242,7 @@ impl Recording {
             dir,
             started: Instant::now(),
             when: now.strftime("%Y-%m-%d %H.%M").to_string(),
+            date: now.strftime("%-d %B %Y").to_string(),
             recorders: None,
         };
         started.resume().await?;
@@ -279,18 +283,19 @@ impl Recording {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// Stops recording and writes the notes; returns their file and whether the AI wrote the minutes.
-    async fn finish(self) -> anyhow::Result<(PathBuf, bool)> {
+    /// Stops recording and writes the notes; returns their file, and the minutes when the AI wrote them.
+    async fn finish(self) -> anyhow::Result<(PathBuf, Option<String>)> {
         let Self {
             config,
             dir,
             started,
             when,
+            date,
             recorders,
         } = self;
         let minutes_long = started.elapsed().as_secs().div_ceil(60);
         drop(recorders);
-        let notes = write_notes(&config, &dir, &when, minutes_long).await;
+        let notes = write_notes(&config, &dir, &when, &date, minutes_long).await;
         // Kept to try again by hand only when nothing came of it.
         if notes.is_ok() {
             std::fs::remove_dir_all(&dir).ok();
@@ -398,13 +403,15 @@ async fn diarize(recording: &Path) -> Vec<(f32, f32, i32)> {
         .collect()
 }
 
-/// Transcribes both recordings and writes the notes, with the minutes when the AI could write them.
+/// Transcribes both recordings and writes the notes, with the minutes when the AI could write them (returned too, to
+/// copy).
 async fn write_notes(
     config: &Config,
     dir: &Path,
     when: &str,
+    date: &str,
     minutes_long: u64,
-) -> anyhow::Result<(PathBuf, bool)> {
+) -> anyhow::Result<(PathBuf, Option<String>)> {
     if !whisper::installed() {
         bail!("speech recognition is not set up: run isle-setup-voice --diarize");
     }
@@ -461,18 +468,21 @@ async fn write_notes(
     } else {
         &config.service
     };
-    let prompt = meeting_notes::minutes_prompt(service, when, me, &transcript);
+    let prompt = meeting_notes::minutes_prompt(service, date, minutes_long, me, &transcript);
     let (minutes, written) = match write_minutes(&config.provider, &config.model, &prompt).await {
-        Ok(minutes) => (minutes, true),
+        Ok(minutes) => (minutes.trim().to_owned(), true),
         Err(err) => {
             warn!("the AI did not write the call's minutes: {err:#}");
             (format!("_No minutes: {err:#}_"), false)
         }
     };
-    let notes = format!(
-        "# Meeting notes: {service}, {when}\n\nLength: about {minutes_long} min\n\n{}\n\n---\n\n## Transcript\n\n{transcript}\n",
-        minutes.trim()
-    );
+    // The minutes carry their own title and date; without them, the file says what it is.
+    let head = if written {
+        minutes.clone()
+    } else {
+        format!("**Meeting notes: {service}**\n**{date} | {minutes_long} minutes**\n\n{minutes}")
+    };
+    let notes = format!("{head}\n\n---\n\n**Transcript**\n\n{transcript}\n");
     let folder = dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_default()
@@ -480,7 +490,7 @@ async fn write_notes(
     std::fs::create_dir_all(&folder)?;
     let file = folder.join(meeting_notes::file_name(when, service));
     write_private(&file, notes.as_bytes())?;
-    Ok((file, written))
+    Ok((file, written.then_some(minutes)))
 }
 
 /// The minutes, as the AI chosen for the assistant writes them from `prompt`: Claude Code or Codex; on "auto",

@@ -14,6 +14,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {namesProject} from './actionRules.js';
 import * as Alerts from './alerts.js';
+import {minutesToHtml, minutesToText} from './minutesHtml.js';
 import {AlertSwipe} from './alertSwipe.js';
 import {AppUsage} from './appUsage.js';
 import {paletteFor} from './bot.js';
@@ -3126,9 +3127,28 @@ export class Controller {
     _onCallNotes() {
         const notes = this._daemon.state.callNotes;
         if (notes?.state === 'done' && notes.file) {
+            // A notification of its own (the island shows it too): the MoM to read, Copy for Slack or a chat, Open
+            // for the notes file with the whole transcript.
             const uri = Gio.File.new_for_path(notes.file).get_uri();
-            this._post(Alerts.callNotesReady(notes.file, notes.minutes, () =>
-                Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1))));
+            const source = MessageTray.getSystemSource();
+            const notification = new MessageTray.Notification({
+                source,
+                title: notes.minutes ? 'Meeting notes ready' : 'Meeting transcript ready',
+                body: notes.minutes ? minutesToText(notes.minutes)
+                    : `${GLib.path_get_basename(notes.file)}: the AI wrote no minutes`,
+                isTransient: false,
+            });
+            if (notes.minutes) {
+                notification.addAction('Copy MoM', () => {
+                    // As rich text: bold, points and tables paste into Slack as they are.
+                    const html = new TextEncoder().encode(minutesToHtml(notes.minutes));
+                    St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'text/html',
+                        new GLib.Bytes(html));
+                });
+            }
+            notification.addAction('Open', () =>
+                Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1)));
+            source.addNotification(notification);
         } else if (notes?.state === 'error' && this._settings.get_boolean('call-notes')) {
             // A notification, not only an alert: why stays readable in the notifications list.
             Main.notify('Meeting notes could not be written', notes.error || 'See journalctl --user -u isled');

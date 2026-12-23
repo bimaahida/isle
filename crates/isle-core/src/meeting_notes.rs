@@ -148,30 +148,59 @@ pub fn transcript(lines: &[Line]) -> String {
         .join("\n")
 }
 
-/// What the AI is asked, to turn a call's transcript into its minutes (MoM).
-pub fn minutes_prompt(service: &str, when: &str, me: &str, transcript: &str) -> String {
+/// What the AI is asked, to turn a call's transcript into its minutes (MoM): Markdown laid out like a good Slack
+/// post (bold section titles, points, tables), which the extension copies as rich text.
+pub fn minutes_prompt(
+    service: &str,
+    date: &str,
+    minutes: u64,
+    me: &str,
+    transcript: &str,
+) -> String {
     format!(
-        "Below is an automatic transcript of a meeting ({service}, {when}). It may mix Indonesian, Javanese and \
-English. \"{me}\" made the recording; \"Speaker N\" are the others, told apart by voice automatically (it can be \
-wrong). The transcript comes from speech recognition, so some words may be misheard.
+        "Below is an automatic transcript of a meeting on {service} ({date}, about {minutes} minutes). It may mix \
+Indonesian, Javanese and English. \"{me}\" made the recording and is the reader of these minutes (\"you\"); \
+\"Speaker N\" are the others, told apart by voice automatically (it can be wrong). The transcript comes from speech \
+recognition, so some words may be misheard.
 
-Write the Minutes of Meeting (MoM) in English, as Markdown, with these sections:
-## Participants
-Who spoke. Where a name can be inferred from the conversation (someone is called by name, introduces themselves), \
-write \"Speaker N = Name\"; otherwise leave \"Speaker N\".
-## Summary
-3 to 6 sentences on what was discussed.
-## Discussion
-By topic: who said what.
-## Decisions
-What was agreed. \"None\" if nothing was.
-## Action Items / Follow-ups
-A Markdown table: | No | Task | Owner | Due |. Owner and due \"-\" when not said.
-## Open Questions
-What is still unanswered.
+Write the Minutes of Meeting in English, in Markdown, to paste into Slack. Bold section titles on their own line \
+(**Title**, never # headings), short points (- ), **bold** for the few words that matter most, tables where a \
+point has two parts. Concise and specific: names, numbers, dates as said. Follow this layout, leaving out a section \
+with nothing to say:
 
-Answer with the MoM only (starting at \"## Participants\"), no preamble. Do not make up anything that is not in \
-the transcript.
+**<A short title for the meeting>**
+**{date} | {minutes} minutes**
+Participants: <names, \"Speaker N\" where no name can be inferred from the conversation>, and you.
+
+**TL;DR**
+<2 or 3 sentences: what the meeting was about and where it stands, the key open risk in **bold**.>
+
+**<A title that fits what was presented or discussed, e.g. What has been built>**
+- <point>
+
+**Key concerns raised by <name>**
+| Concern | Details |
+|---|---|
+| <concern> | <details> |
+
+**Agreed rules and decisions**
+- <decision>
+
+**Action items**
+| Owner | Action |
+|---|---|
+| <name> | <action> |
+
+**Still open**
+- <unanswered question>
+
+**What concerns you**
+<What was asked of you, or \"There was no explicit action item assigned to you.\", then where your input would \
+matter, as points.>
+**My take:** <one or two sentences: what to prioritise.>
+
+Answer with the minutes only, no preamble and no code fence. Do not make up anything that is not in the \
+transcript.
 
 Transcript:
 {transcript}"
@@ -299,6 +328,14 @@ mod tests {
             file_name("2026-12-23 10.05", " "),
             "2026-12-23 10.05 Call.md"
         );
-        assert!(minutes_prompt("Slack", "today", "Bima", "[00:01] Bima: hi").contains("Bima: hi"));
+        let prompt = minutes_prompt(
+            "Slack",
+            "23 December 2026",
+            12,
+            "Bima",
+            "[00:01] Bima: {hi}",
+        );
+        assert!(prompt.contains("[00:01] Bima: {hi}"));
+        assert!(prompt.contains("**23 December 2026 | 12 minutes**"));
     }
 }

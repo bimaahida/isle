@@ -531,20 +531,6 @@ export function savedToDownloads(name, show) {
     };
 }
 
-/** A call's notes (transcript and minutes) were written to `file`; `minutes`: the AI wrote the minutes too. */
-export function callNotesReady(file, minutes, open) {
-    return {
-        key: 'call-notes',
-        icon: 'isle-save-symbolic',
-        motion: 'bounce',
-        title: minutes ? 'Meeting notes ready' : 'Meeting transcript ready',
-        subtitle: GLib.path_get_basename(file),
-        tone: 'good',
-        action: {label: 'Open', callback: open},
-        duration: NOTIFICATION_DURATION,
-    };
-}
-
 /** Saving a Shelf file into Downloads failed, for `why`. */
 export function saveFailed(why) {
     return {
