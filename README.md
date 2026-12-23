@@ -4,7 +4,7 @@
 
 **A notch-style island for GNOME and Windows.**
 
-Music with synced lyrics, calls, notifications, a focus timer, reminders, a
+Music with synced lyrics, calls and notes of them, notifications, a focus timer, reminders, a
 calendar that tells you when to join a meeting, a clipboard shelf, app usage,
 Claude Code and Codex asking you right there, and an assistant that installs and
 fixes things with the AI you already use, living in a notch at the top of
@@ -28,7 +28,8 @@ it and it opens into a panel with a tab for each page. Volume, charging, notific
 instead of in the middle of the screen.
 
 [Preview](#preview) · [Features](#features) · [Requirements](#requirements) · [Installation](#installation) ·
-[First steps](#first-steps) · [Settings](#settings) · [Voice assistant](#voice-assistant) · [AI usage](#ai-usage) ·
+[First steps](#first-steps) · [Settings](#settings) · [Voice assistant](#voice-assistant) · [Call notes](#call-notes) ·
+[AI usage](#ai-usage) ·
 [Privacy & network](#privacy--network) · [Resource usage](#resource-usage) · [Troubleshooting](#troubleshooting) ·
 [Uninstalling](#uninstalling) · [How it works](#how-it-works) · [Contributing](#contributing) · [License](#license)
 
@@ -71,11 +72,14 @@ instead of in the middle of the screen.
 - **Timer, reminders and calendar:** focus sessions and breaks, to-dos, events, world clocks, and Join for a meeting.
 - **Shelf:** clipboard history, a tray to drop files on, and sharing with your phone.
 - **Notifications and calls:** urgent ones first; a call's length, mute and live preview.
+- **[Call notes](#call-notes):** a Meet or Slack call transcribed by who spoke (Indonesian, Javanese, English), and
+  its minutes with action items, written once it ends. Off at first.
 - **Alerts:** volume, brightness, charging, network, Bluetooth, Caps Lock and new songs, each with its own switch. On
   GNOME, volume and brightness show on the lock screen too.
 - **AI:** an [assistant](docs/assistant.md) that does what you ask, [how much of your plans is left](docs/ai-usage.md),
   and Claude Code's and Codex's questions answered on the island.
-- **Optional pages:** time in each app, Bluetooth batteries, and CPU, GPU, memory and network.
+- **Optional pages:** time in each app, Bluetooth batteries (earbuds, headphones and speakers each with their own
+  icon), and CPU, GPU, memory and network.
 - **Your look:** a notch or a floating pill, black or glass, on one display or all, opening as fast as you like.
 - **Optional on GNOME:** items and a clock in the top bar, a black or white bar, a dock, a blurred overview, Hide the
   top bar, and a look that follows Blur My Shell.
@@ -130,6 +134,20 @@ against its published SHA-256.
 
 Isle's releases are not code-signed yet, so Windows may warn first: click **More info**, then **Run anyway**.
 [docs/platforms.md](docs/platforms.md) has how to check a setup is Isle's, and what Isle does on Windows.
+
+### This fork, from source
+
+This fork ([bimaahida/isle](https://github.com/bimaahida/isle)) adds [call notes](#call-notes) and tells Bluetooth
+earbuds and speakers apart. Its releases are not built yet, so install it from source (Rust 1.92+; cmake and a C++
+compiler only to build `isle-whisper`, which an installed Isle may already have):
+
+```sh
+git clone https://github.com/bimaahida/isle.git
+cd isle && ./install.sh
+isle-setup-voice medium --diarize   # the speech model and the call notes' speaker models
+```
+
+Then log out and back in, and turn on **Settings → Calls → Notulen meeting**.
 
 ### Other ways to install on Linux
 
@@ -276,7 +294,10 @@ only for:
 - **The assistant**, when you use it: requests go to the AI you picked, and may include a web search by it. A Spotify
   link it suggests is checked with Spotify first.
 - **OpenCode Go's model list**, only with an OpenCode Go sign-in.
-- **The speech model**, downloaded once from Hugging Face when you set up voice.
+- **The speech model**, downloaded once from Hugging Face when you set up voice; the call notes' speaker models, once
+  from sherpa-onnx's GitHub releases, with `isle-setup-voice --diarize`.
+- **A call's minutes**, when call notes are on: the call's transcript goes to Claude Code or Codex. The recordings
+  themselves never leave this computer, and are deleted once the notes are written.
 - **Events you add to an account's calendar**, sent to that account's server.
 
 Also:
@@ -289,7 +310,7 @@ Also:
 - Copies from password managers are never kept. On GNOME, only GNOME Shell may read the clipboard history from Isle's
   service or steer its assistant.
 - The call preview is drawn from what is on screen and never recorded. Isle never opens the camera itself, and the
-  microphone only while the assistant listens.
+  microphone only while the assistant listens, or during a call while call notes are on.
 
 [SECURITY.md](SECURITY.md#what-leaves-your-computer) lists exactly what is sent where.
 
@@ -313,9 +334,11 @@ while the files tray is open and for 20 seconds after, speech recognition only w
 |---|---|
 | `isled` and `isle-shelf` | 8.8 MB |
 | `isle-whisper`, speech recognition (most of it graphics card code) | 29 MB |
+| `isle-diarize` and its sherpa-onnx libraries, for call notes | 21 MB |
 | The extension | 2.2 MB |
 | The Inter typeface | 0.9 MB |
 | The `small` speech model, only once set up | 265 MB |
+| The call notes' speaker models, only once set up | 44 MB |
 | Cache (`~/.cache/isle`) | About 100 KB for each song's cover |
 | The setup for Windows, to download | 4.4 MB |
 
@@ -426,9 +449,10 @@ extension only draws, and the rest lives in Rust behind a D-Bus API. On Windows,
 |---|---|
 | `crates/isle-core` | Platform-independent logic: lyrics, titles, timer, reminders, calendar, shelf, clipboard history, releases |
 | `crates/isle-assistant` | The assistant's rules both systems share |
-| `crates/isle-daemon` | `isled`, the D-Bus service: music, the assistant, AI usage, AI agents, meetings, updates |
+| `crates/isle-daemon` | `isled`, the D-Bus service: music, the assistant, AI usage, AI agents, meetings, call notes, updates |
 | `crates/isle-shelf` | The files tray's drag-and-drop window |
 | `crates/isle-whisper` | Speech recognition: whisper.cpp, through Vulkan or on the processor |
+| `crates/isle-diarize` | Who speaks when in a call's recording: sherpa-onnx (pyannote segmentation, a speaker embedding) |
 | `crates/isle-windows` | Isle for Windows, drawn by Windows' own compositor |
 | `gnome-extension` | The GNOME Shell extension |
 | `tests/extension` | Tests of the extension's GNOME-free parts |
