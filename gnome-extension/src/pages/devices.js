@@ -99,8 +99,18 @@ class DeviceGrid extends Clutter.LayoutManager {
 // with the level inside, red when low; "No battery info" for a device that reports none.
 const DeviceCard = GObject.registerClass(
 class DeviceCard extends St.BoxLayout {
-    _init() {
-        super._init({style_class: 'isle-device-card'});
+    /** `onToggle(card)` runs on a click on a Bluetooth device (not a receiver mouse). */
+    _init(onToggle) {
+        super._init({style_class: 'isle-device-card', reactive: true, track_hover: true});
+        // Local addition: a click connects or disconnects; stopped here so the island does not take it too.
+        this.connect('button-release-event', (_actor, event) => {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY || !this.toggleable)
+                return Clutter.EVENT_PROPAGATE;
+            onToggle(this);
+            return Clutter.EVENT_STOP;
+        });
+        /** 'connecting' / 'disconnecting' while BlueZ works on it, else null. */
+        this.busy = null;
         this._tile = new St.Bin({style_class: 'isle-device-tile', y_align: Clutter.ActorAlign.CENTER});
         this._icon = new St.Icon({style_class: 'isle-device-icon'});
         this._tile.set_child(this._icon);
@@ -132,19 +142,27 @@ class DeviceCard extends St.BoxLayout {
     update(device) {
         this._icon.gicon = icon(deviceIcon(device.icon));
         this._name.text = device.name;
-        const percent = shownPercent(device.battery);
-        if (percent === this._percent)
-            return;
-        this._percent = percent;
+        this.device = device;
+        this.connected = device.connected !== false;
+        // Receiver devices (UPower) have no Bluetooth link to toggle.
+        this.toggleable = device.path.startsWith('/org/bluez/');
+        const percent = this.connected ? shownPercent(device.battery) : null;
+        if (percent !== this._percent) {
+            this._percent = percent;
+            this._battery.setLevel(percent);
+        }
         const known = percent !== null;
-        this._battery.setLevel(percent);
-        this._none.visible = !known;
+        this._none.visible = !known && this.connected;
         const low = known && percent <= LOW_BATTERY;
-        this._status.text = low ? 'Low battery' : 'Connected';
-        if (low)
-            this.add_style_class_name('low');
-        else
-            this.remove_style_class_name('low');
+        this._status.text = this.busy === 'connecting' ? 'Connecting…'
+            : this.busy === 'disconnecting' ? 'Disconnecting…'
+                : !this.connected ? 'Not connected' : low ? 'Low battery' : 'Connected';
+        for (const [name, on] of [['low', low && !this.busy], ['off', !this.connected], ['busy', Boolean(this.busy)]]) {
+            if (on)
+                this.add_style_class_name(name);
+            else
+                this.remove_style_class_name(name);
+        }
     }
 });
 
@@ -197,8 +215,16 @@ class DeviceRow extends Clutter.LayoutManager {
 // the bare track with no level), its name under it, then the percentage, or "No info".
 const DeviceTile = GObject.registerClass(
 class DeviceTile extends St.BoxLayout {
-    _init() {
-        super._init({...VERTICAL, style_class: 'isle-device-card isle-device-tile-card'});
+    /** `onToggle(tile)` runs on a click on a Bluetooth device, as on a card. */
+    _init(onToggle) {
+        super._init({...VERTICAL, style_class: 'isle-device-card isle-device-tile-card', reactive: true, track_hover: true});
+        this.connect('button-release-event', (_actor, event) => {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY || !this.toggleable)
+                return Clutter.EVENT_PROPAGATE;
+            onToggle(this);
+            return Clutter.EVENT_STOP;
+        });
+        this.busy = null;
         const middle = new St.BoxLayout({...VERTICAL, style_class: 'isle-device-tile-box', x_expand: true, y_expand: true,
             y_align: Clutter.ActorAlign.CENTER});
         this._icon = new St.Icon({style_class: 'isle-device-icon', icon_size: iconSize(18)});
@@ -222,11 +248,22 @@ class DeviceTile extends St.BoxLayout {
     update(device) {
         this._icon.gicon = icon(deviceIcon(device.icon));
         this._name.text = device.name;
-        const percent = shownPercent(device.battery);
+        this.device = device;
+        this.connected = device.connected !== false;
+        this.toggleable = device.path.startsWith('/org/bluez/');
+        const percent = this.connected ? shownPercent(device.battery) : null;
+        this._level.text = this.busy === 'connecting' ? 'Connecting…'
+            : this.busy === 'disconnecting' ? 'Disconnecting…'
+                : !this.connected ? 'Not connected' : percent === null ? 'No info' : `${percent}%`;
+        for (const [name, on] of [['off', !this.connected], ['busy', Boolean(this.busy)]]) {
+            if (on)
+                this.add_style_class_name(name);
+            else
+                this.remove_style_class_name(name);
+        }
         if (percent === this._percent)
             return;
         this._percent = percent;
-        this._level.text = percent === null ? 'No info' : `${percent}%`;
         this._paint();
     }
 
@@ -333,6 +370,21 @@ class DevicesPage extends Page {
         return TITLE_HEIGHT;
     }
 
+    /** Connects a disconnected card's device, or disconnects a connected one. */
+    _toggle(card) {
+        if (card.busy || !this.daemon.bluez)
+            return;
+        const on = !card.connected;
+        card.busy = on ? 'connecting' : 'disconnecting';
+        card.update(card.device);
+        this.daemon.bluez.setConnected(card.device.path, on, () => {
+            card.busy = null;
+            // The card may be gone (device unpaired meanwhile).
+            if (this._cards.get(card.device.path) === card)
+                card.update(card.device);
+        });
+    }
+
     /** Settings → Size: the rows share the taller page. */
     onPageHeight(height) {
         if (!this._sideBySide)
@@ -347,7 +399,12 @@ class DevicesPage extends Page {
     /** A card per connected device, kept and updated in place as their batteries change; laid out anew only when
      * how many there are changes. */
     _update() {
-        const devices = this.daemon.state.system?.bluetooth ?? [];
+        // Local addition: isled's connected devices, then the paired ones BlueZ knows that isled does not list.
+        const listed = this.daemon.state.system?.bluetooth ?? [];
+        const known = new Set(listed.map(device => device.path));
+        const extra = (this.daemon.bluez?.devices ?? []).filter(device => !known.has(device.path))
+            .sort((a, b) => b.connected - a.connected);
+        const devices = [...listed, ...extra];
         const had = this._cards.size > 0;
         const paths = new Set(devices.map(device => device.path));
         for (const [path, card] of this._cards) {
@@ -359,7 +416,7 @@ class DevicesPage extends Page {
         devices.forEach((device, index) => {
             let card = this._cards.get(device.path);
             if (!card) {
-                card = this._sideBySide ? new DeviceTile() : new DeviceCard();
+                card = this._sideBySide ? new DeviceTile(c => this._toggle(c)) : new DeviceCard(c => this._toggle(c));
                 this._cards.set(device.path, card);
                 this._grid.insert_child_at_index(card, index);
             } else if (this._grid.get_child_at_index(index) !== card) {
