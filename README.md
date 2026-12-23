@@ -237,6 +237,24 @@ To set it up, install and sign in to one of Claude Code, Codex, Grok, opencode, 
 in the assistant to download the speech model (265 MB). [docs/assistant.md](docs/assistant.md) has each AI's install
 command, the speech models, and the safety rules in full.
 
+## Call notes
+
+Off by default: **Settings → Calls → Notulen meeting**. While a call is on (Google Meet or another web call, Slack,
+Zoom, Teams…), isled records this computer's microphone (you) and what its speakers play (the others), each apart,
+in a private folder. When the call ends:
+
+1. `isle-diarize` tells the others apart (sherpa-onnx: pyannote's segmentation and a speaker embedding), as
+   Speaker 1, 2…;
+2. `isle-whisper` transcribes each thing said, in the likeliest of Indonesian, Javanese and English
+   (`call-notes-language`, `id,jw,en`); `medium` hears Javanese far better than `small`;
+3. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes: who took part,
+   with names it can tell from the talk, a summary, decisions, action items with who does them, open questions.
+
+The notes, minutes then transcript, go to `~/Documents/Isle Meetings/`; the recordings are deleted once they are
+written. It needs speech recognition and the speaker models: `isle-setup-voice --diarize`. Tell the others in the
+call that it is recorded. With no headphones the microphone also hears the others: what it repeats of them is
+dropped.
+
 ## AI usage
 
 Isle reads your plans' limits with the sign-ins of the apps you already use, and warns at 80% and 95%. Claude Code and

@@ -121,6 +121,13 @@ const INTERFACES = {
             <property name="Items" type="s" access="read"/>`),
         properties: {Items: 'reminders'},
     },
+    callNotes: {
+        xml: node('CallNotes1', `
+            <method name="Start"><arg name="config" type="s" direction="in"/></method>
+            <method name="Stop"><arg name="service" type="s" direction="in"/></method>
+            <property name="State" type="s" access="read"/>`),
+        properties: {State: 'callNotes'},
+    },
     appUsage: {
         xml: node('AppUsage1', `
             <method name="Report">

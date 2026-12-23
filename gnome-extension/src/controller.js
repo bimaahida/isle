@@ -825,6 +825,8 @@ export class Controller {
                 this._onAssistant();
             else if (key === 'chat')
                 this._onHistory();
+            else if (key === 'callNotes')
+                this._onCallNotes();
         });
         daemon.connect('voice-level', (_daemon, level) => {
             // Sound coming in: it records.
@@ -943,6 +945,28 @@ export class Controller {
             this._post(Alerts.recordingStarted(() => this._privacy.stopRecording())));
         // A new call is what the island opens on next, whatever was picked before.
         this._call.connect('started', () => (this._pagePickedAt = 0));
+        // Call notes: recorded by isled while the call is on, transcribed and summed up once it ends.
+        this._call.connect('started', () => {
+            this._callNotesName = this._call.name;
+            if (!this._settings.get_boolean('call-notes'))
+                return;
+            const provider = this._settings.get_string('voice-provider');
+            const modelKey = `voice-${provider}-model`;
+            this._daemon.call('callNotes', 'Start', JSON.stringify({
+                service: this._call.name,
+                me: GLib.get_real_name() || GLib.get_user_name(),
+                whisper_model: this._settings.get_string('voice-speech-model'),
+                language: this._settings.get_string('call-notes-language'),
+                provider,
+                model: this._settings.settings_schema.has_key(modelKey) ? this._settings.get_string(modelKey) : '',
+            }));
+        });
+        // Its service is known once its window is ("Google Meet"), which may be after it started.
+        this._call.connect('changed', () => {
+            if (this._call.active)
+                this._callNotesName = this._call.name;
+        });
+        this._call.connect('ended', () => this._daemon.call('callNotes', 'Stop', this._callNotesName ?? ''));
 
         // GNOME's notifications appear in the island instead of as banners.
         const notifications = this._notifications;
@@ -3111,6 +3135,18 @@ export class Controller {
 
     // isled gone (a crash, or stopped by hand): started again once; still gone, the island says so and offers
     // to restart it, with a warning on the closed island meanwhile.
+    /** A call's notes were written, or could not be: said in the island. */
+    _onCallNotes() {
+        const notes = this._daemon.state.callNotes;
+        if (notes?.state === 'done' && notes.file) {
+            const uri = Gio.File.new_for_path(notes.file).get_uri();
+            this._post(Alerts.callNotesReady(notes.file, notes.minutes, () =>
+                Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1))));
+        } else if (notes?.state === 'error' && this._settings.get_boolean('call-notes')) {
+            this._post(Alerts.callNotesFailed(notes.error ?? ''));
+        }
+    }
+
     _onServiceChanged() {
         if (this._daemon.running) {
             this._cancel('service-check');

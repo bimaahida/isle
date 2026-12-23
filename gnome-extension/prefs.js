@@ -408,6 +408,9 @@ export default class IslePreferences extends ExtensionPreferences {
             'See yourself and whoever you call, live in the open island');
         settings.bind('call-activity', preview, 'sensitive', Gio.SettingsBindFlags.GET);
         calls.add(preview);
+        calls.add(switchRow(settings, 'call-notes', 'Notulen meeting',
+            'Rekam call (Meet, Slack…) di komputer ini, lalu buat transkrip per pembicara dan MoM di Documents/Isle Meetings. ' +
+            'Beri tahu peserta bahwa call direkam.'));
         page.add(calls);
 
         // Only the AIs found on this computer; none, and the group is not there at all.

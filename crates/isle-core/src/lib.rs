@@ -8,6 +8,7 @@ pub mod bluetooth;
 pub mod calendar;
 pub mod clipboard;
 pub mod lrc;
+pub mod meeting_notes;
 pub mod pomodoro;
 pub mod release;
 pub mod reminders;

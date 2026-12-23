@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 zickrian
+
+//! Call notes: while a call (Google Meet, Slack…) is on, the microphone (the user) and what the speakers play (the
+//! others) are recorded apart; once it ends, the others are told apart (`isle-diarize`), everything is transcribed
+//! (`isle-whisper`, Indonesian, Javanese and English) and the AI writes the minutes. The notes go to
+//! `~/Documents/Isle Meetings`; the recordings are deleted once they are written.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use isle_core::meeting_notes::{self, Line, RATE};
+use log::{info, warn};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::process::Command;
+use tokio::sync::mpsc;
+use zbus::message::Header;
+use zbus::object_server::InterfaceRef;
+use zbus::{Connection, fdo, interface};
+
+use crate::assistant::brain::{Installed, Provider};
+use crate::assistant::child::{self, Group};
+use crate::assistant::mic::takes_raw;
+use crate::assistant::whisper::{self, Whisper};
+use crate::caller::shell_only;
+use crate::store::{create_private_dir, data_dir, write_private};
+
+/// The AI has this long to write the minutes.
+const MINUTES_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Calls shorter than this (a missed call, a test) leave no notes.
+const MIN_CALL: Duration = Duration::from_secs(20);
+
+/// What the extension starts a recording with: its settings at the time.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// "Google Meet", "Slack"…
+    service: String,
+    /// The user's name, for their own lines.
+    me: String,
+    whisper_model: String,
+    /// The languages spoken, as isle-whisper takes them ("id,jw,en").
+    language: String,
+    /// The AI that writes the minutes, as `voice-provider` names it, and its model ("" for its own).
+    provider: String,
+    model: String,
+}
+
+pub enum Request {
+    Start(Config),
+    /// The call's service as it was known by the end ("" to keep the one it started with).
+    Stop(String),
+}
+
+/// The call notes D-Bus service: started and stopped by the extension as calls begin and end.
+pub struct CallNotesService {
+    requests: mpsc::UnboundedSender<Request>,
+    /// JSON: `{state: idle|recording|processing|done|error, file?, error?, minutes?}`.
+    state: String,
+}
+
+impl CallNotesService {
+    pub fn new() -> (Self, mpsc::UnboundedReceiver<Request>) {
+        let (requests, receiver) = mpsc::unbounded_channel();
+        let state = json!({"state": "idle"}).to_string();
+        (Self { requests, state }, receiver)
+    }
+}
+
+#[interface(name = "io.github.zickrian.isle.CallNotes1")]
+impl CallNotesService {
+    /// Starts recording the call, with `config` (JSON, see `Config`); nothing while one is recorded already.
+    async fn start(
+        &self,
+        config: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        shell_only(connection, &header).await?;
+        let config: Config = serde_json::from_str(config)
+            .map_err(|err| fdo::Error::InvalidArgs(format!("bad config: {err}")))?;
+        self.requests.send(Request::Start(config)).ok();
+        Ok(())
+    }
+
+    /// The call ended: stops recording and writes its notes; `service` names it as it was known by then.
+    async fn stop(
+        &self,
+        service: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        shell_only(connection, &header).await?;
+        self.requests.send(Request::Stop(service.to_owned())).ok();
+        Ok(())
+    }
+
+    #[zbus(property)]
+    fn state(&self) -> String {
+        self.state.clone()
+    }
+}
+
+/// Publishes the `State` property.
+async fn publish(iface: &InterfaceRef<CallNotesService>, state: Value) {
+    let mut service = iface.get_mut().await;
+    service.state = state.to_string();
+    if let Err(err) = service.state_changed(iface.signal_emitter()).await {
+        warn!("could not publish the call notes' state: {err}");
+    }
+}
+
+/// Serves the extension's requests: one recording at a time, its notes written in the background.
+pub async fn run(
+    iface: InterfaceRef<CallNotesService>,
+    mut requests: mpsc::UnboundedReceiver<Request>,
+) {
+    let mut recording: Option<Recording> = None;
+    while let Some(request) = requests.recv().await {
+        match request {
+            Request::Start(_) if recording.is_some() => {}
+            Request::Start(config) => match Recording::start(config).await {
+                Ok(started) => {
+                    info!("recording the call for its notes");
+                    recording = Some(started);
+                    publish(&iface, json!({"state": "recording"})).await;
+                }
+                Err(err) => {
+                    warn!("could not record the call: {err:#}");
+                    publish(
+                        &iface,
+                        json!({"state": "error", "error": format!("{err:#}")}),
+                    )
+                    .await;
+                }
+            },
+            Request::Stop(service) => {
+                let Some(mut ended) = recording.take() else {
+                    continue;
+                };
+                if !service.trim().is_empty() {
+                    ended.config.service = service;
+                }
+                if ended.started.elapsed() < MIN_CALL {
+                    ended.discard();
+                    publish(&iface, json!({"state": "idle"})).await;
+                    continue;
+                }
+                publish(&iface, json!({"state": "processing"})).await;
+                let iface = iface.clone();
+                tokio::spawn(async move {
+                    let state = match ended.finish().await {
+                        Ok((file, minutes)) => {
+                            info!("call notes written to {}", file.display());
+                            json!({"state": "done", "file": file, "minutes": minutes})
+                        }
+                        Err(err) => {
+                            warn!("could not write the call notes: {err:#}");
+                            json!({"state": "error", "error": format!("{err:#}")})
+                        }
+                    };
+                    publish(&iface, state).await;
+                });
+            }
+        }
+    }
+}
+
+/// A call being recorded: the microphone and the speakers, each to a file of its own.
+struct Recording {
+    config: Config,
+    dir: PathBuf,
+    started: Instant,
+    /// When it started, as the notes name it ("2026-12-23 10.05").
+    when: String,
+    _recorders: [Group; 2],
+}
+
+impl Recording {
+    async fn start(config: Config) -> anyhow::Result<Self> {
+        let now = jiff::ZonedDateTime::now();
+        let dir = data_dir()
+            .join("call-notes")
+            .join(now.timestamp().as_millisecond().to_string());
+        create_private_dir(&dir)?;
+        let me = record(&dir.join("me.pcm"), false).await?;
+        let others = record(&dir.join("others.pcm"), true).await?;
+        Ok(Self {
+            config,
+            dir,
+            started: Instant::now(),
+            when: now.strftime("%Y-%m-%d %H.%M").to_string(),
+            _recorders: [me, others],
+        })
+    }
+
+    /// A call too short for notes: its recording goes.
+    fn discard(self) {
+        let dir = self.dir.clone();
+        drop(self);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Stops recording and writes the notes; returns their file and whether the AI wrote the minutes.
+    async fn finish(self) -> anyhow::Result<(PathBuf, bool)> {
+        let Self {
+            config,
+            dir,
+            started,
+            when,
+            _recorders,
+        } = self;
+        let minutes_long = started.elapsed().as_secs().div_ceil(60);
+        drop(_recorders);
+        let notes = write_notes(&config, &dir, &when, minutes_long).await;
+        // Kept to try again by hand only when nothing came of it.
+        if notes.is_ok() {
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        notes
+    }
+}
+
+/// Starts `pw-record` into `file`: the default microphone, or with `speakers` what the default output plays.
+async fn record(file: &Path, speakers: bool) -> anyhow::Result<Group> {
+    write_private(file, b"")?;
+    let out = std::fs::OpenOptions::new().append(true).open(file)?;
+    // Tagged as Isle's own, so the island does not take it for a call; `stream.capture.sink` records the speakers.
+    let properties = if speakers {
+        "{ application.id = \"io.github.zickrian.isle\" stream.capture.sink = true }"
+    } else {
+        "{ application.id = \"io.github.zickrian.isle\" }"
+    };
+    let mut command = Command::new("pw-record");
+    if takes_raw().await {
+        command.arg("--raw");
+    }
+    command
+        .args(["--rate", "16000", "--channels", "1", "--format", "s16"])
+        .args(["-P", properties, "-"])
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(Stdio::null());
+    child::spawn(&mut command).context("could not start pw-record")
+}
+
+/// All a helper writes to its stdout, once it has finished.
+async fn output_of(group: &mut Group) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut out = Vec::new();
+    if let Some(mut stdout) = group.stdout.take() {
+        stdout.read_to_end(&mut out).await?;
+    }
+    let status = group.wait().await?;
+    if !status.success() {
+        let said = String::from_utf8_lossy(&out);
+        let said = said.trim().lines().last().unwrap_or_default();
+        return Err(std::io::Error::other(format!("{status}: {said}")));
+    }
+    Ok(out)
+}
+
+/// A recording's samples.
+fn samples(file: &Path) -> Vec<i16> {
+    let bytes = std::fs::read(file).unwrap_or_default();
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| i16::from_le_bytes(pair))
+        .collect()
+}
+
+/// `isle-diarize` beside isled, else on the PATH.
+fn diarizer() -> Option<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("isle-diarize")));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    beside
+        .into_iter()
+        .chain(std::env::split_paths(&path).map(|dir| dir.join("isle-diarize")))
+        .find(|path| path.is_file())
+}
+
+/// Who speaks when among the others: `(start_s, end_s, speaker)`. None when `isle-diarize` or its models are
+/// missing, or it failed: the others are then one "Peserta".
+async fn diarize(recording: &Path) -> Vec<(f32, f32, i32)> {
+    let Some(program) = diarizer() else {
+        info!("isle-diarize is not installed: the others in the call are not told apart");
+        return Vec::new();
+    };
+    let mut command = Command::new(program);
+    command
+        .arg(recording)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let output = match child::spawn(&mut command) {
+        Ok(mut group) => output_of(&mut group).await,
+        Err(err) => Err(err),
+    };
+    let reply: Value = output
+        .ok()
+        .and_then(|out| serde_json::from_slice(&out).ok())
+        .unwrap_or_default();
+    if let Some(error) = reply["error"].as_str() {
+        warn!("could not tell the others in the call apart: {error}");
+    }
+    reply
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|turn| {
+            Some((
+                turn[0].as_f64()? as f32,
+                turn[1].as_f64()? as f32,
+                turn[2].as_i64()? as i32,
+            ))
+        })
+        .collect()
+}
+
+/// Transcribes both recordings and writes the notes, with the minutes when the AI could write them.
+async fn write_notes(
+    config: &Config,
+    dir: &Path,
+    when: &str,
+    minutes_long: u64,
+) -> anyhow::Result<(PathBuf, bool)> {
+    if !whisper::installed() {
+        bail!("speech recognition is not set up (run isle-setup-voice)");
+    }
+    let (mine, theirs) = (
+        samples(&dir.join("me.pcm")),
+        samples(&dir.join("others.pcm")),
+    );
+    let turns = diarize(&dir.join("others.pcm")).await;
+    let me = if config.me.trim().is_empty() {
+        "Saya"
+    } else {
+        config.me.trim()
+    };
+    let model = if config.whisper_model.is_empty() {
+        "small"
+    } else {
+        &config.whisper_model
+    };
+    let language = if config.language.is_empty() {
+        "id,jw,en"
+    } else {
+        &config.language
+    };
+    let mut whisper = Whisper::start(model, language)?;
+    let mut lines = Vec::new();
+    for (audio, is_mine) in [(&mine, true), (&theirs, false)] {
+        for span in meeting_notes::utterances(audio) {
+            let text = whisper.transcribe(&audio[span.0..span.1]).await?;
+            let speaker = if is_mine {
+                me.to_owned()
+            } else {
+                meeting_notes::speaker_in(&turns, span)
+                    .map_or_else(|| "Peserta".to_owned(), |n| format!("Speaker {}", n + 1))
+            };
+            lines.push(Line {
+                start_ms: (span.0 * 1000 / RATE) as u64,
+                end_ms: (span.1 * 1000 / RATE) as u64,
+                speaker,
+                text,
+                mine: is_mine,
+            });
+        }
+    }
+    drop(whisper);
+    let lines = meeting_notes::merge(lines);
+    if lines.is_empty() {
+        bail!("no speech was heard in the call");
+    }
+    let transcript = meeting_notes::transcript(&lines);
+    let service = if config.service.is_empty() {
+        "Call"
+    } else {
+        &config.service
+    };
+    let prompt = meeting_notes::minutes_prompt(service, when, me, &transcript);
+    let (minutes, written) = match write_minutes(&config.provider, &config.model, &prompt).await {
+        Ok(minutes) => (minutes, true),
+        Err(err) => {
+            warn!("the AI did not write the call's minutes: {err:#}");
+            (format!("_MoM tidak dibuat: {err:#}_"), false)
+        }
+    };
+    let notes = format!(
+        "# Notulen {service} — {when}\n\nDurasi: ±{minutes_long} menit\n\n{}\n\n---\n\n## Transkrip\n\n{transcript}\n",
+        minutes.trim()
+    );
+    let folder = dirs::document_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_default()
+        .join("Isle Meetings");
+    std::fs::create_dir_all(&folder)?;
+    let file = folder.join(meeting_notes::file_name(when, service));
+    write_private(&file, notes.as_bytes())?;
+    Ok((file, written))
+}
+
+/// The minutes, as the AI chosen for the assistant writes them from `prompt`: Claude Code or Codex; on "auto",
+/// whichever of them is signed in and answers first.
+async fn write_minutes(provider: &str, model: &str, prompt: &str) -> anyhow::Result<String> {
+    if !provider.is_empty() && provider != "auto" {
+        let provider = Provider::pick(provider).context("that AI is not installed")?;
+        return ask(provider, model, prompt).await;
+    }
+    let mut last = anyhow::anyhow!("neither Claude Code nor Codex is installed and signed in");
+    for provider in [Provider::Claude, Provider::Codex] {
+        if provider.program().is_none() || !provider.signed_in() {
+            continue;
+        }
+        match ask(provider, "", prompt).await {
+            Ok(minutes) => return Ok(minutes),
+            Err(err) => {
+                warn!("{} did not write the minutes: {err:#}", provider.name());
+                last = err;
+            }
+        }
+    }
+    Err(last)
+}
+
+/// The minutes, as `provider` writes them from `prompt`.
+async fn ask(provider: Provider, model: &str, prompt: &str) -> anyhow::Result<String> {
+    let program = provider.program().context("its CLI is missing")?;
+    let workdir = data_dir().join("call-notes");
+    let answer = workdir.join(format!("minutes-{}.md", std::process::id()));
+    let mut command = Command::new(&program);
+    match provider {
+        Provider::Claude => {
+            command.args(["-p", "--output-format", "text"]);
+            if !model.is_empty() {
+                command.args(["--model", model]);
+            }
+        }
+        Provider::Codex => {
+            command.args([
+                "exec",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "-o",
+            ]);
+            command.arg(&answer);
+            if !model.is_empty() {
+                command.args(["-m", model]);
+            }
+            command.arg("-");
+        }
+        other => bail!(
+            "{} cannot write minutes yet; pick Claude Code or Codex",
+            other.name()
+        ),
+    }
+    command
+        .current_dir(&workdir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut group = child::spawn(&mut command).context("could not start the AI")?;
+    let mut stdin = group.stdin.take().expect("piped stdin");
+    let prompt = prompt.to_owned();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        stdin.write_all(prompt.as_bytes()).await.ok();
+    });
+    let output = tokio::time::timeout(MINUTES_TIMEOUT, output_of(&mut group))
+        .await
+        .context("the AI took too long")??;
+    let text = if provider == Provider::Codex {
+        let text = std::fs::read_to_string(&answer).unwrap_or_default();
+        std::fs::remove_file(&answer).ok();
+        text
+    } else {
+        String::from_utf8_lossy(&output).into_owned()
+    };
+    if text.trim().is_empty() {
+        bail!("{} answered nothing", provider.name());
+    }
+    Ok(text)
+}

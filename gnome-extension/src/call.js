@@ -257,6 +257,7 @@ export class CallMonitor extends Signals.EventEmitter {
 
     /** Clears the call and its window. */
     _end() {
+        const was = this.active;
         this._cancel('recheck');
         this._cancel('standIn');
         this._standIn = false;
@@ -269,6 +270,8 @@ export class CallMonitor extends Signals.EventEmitter {
         this._stream = null;
         this._setWindow(null);
         this._service = null;
+        if (was)
+            this.emit('ended');
         this.emit('changed');
     }
 

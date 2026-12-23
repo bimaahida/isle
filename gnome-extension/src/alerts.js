@@ -531,6 +531,32 @@ export function savedToDownloads(name, show) {
     };
 }
 
+/** A call's notes (transcript and minutes) were written to `file`; `minutes`: the AI wrote the minutes too. */
+export function callNotesReady(file, minutes, open) {
+    return {
+        key: 'call-notes',
+        icon: 'isle-save-symbolic',
+        motion: 'bounce',
+        title: minutes ? 'Notulen meeting siap' : 'Transkrip meeting siap',
+        subtitle: GLib.path_get_basename(file),
+        tone: 'good',
+        action: {label: 'Buka', callback: open},
+        duration: NOTIFICATION_DURATION,
+    };
+}
+
+/** A call's notes could not be written, for `why`. */
+export function callNotesFailed(why) {
+    return {
+        key: 'call-notes',
+        icon: 'isle-warning-symbolic',
+        title: 'Notulen meeting gagal dibuat',
+        subtitle: why,
+        tone: 'bad',
+        duration: NOTIFICATION_DURATION,
+    };
+}
+
 /** Saving a Shelf file into Downloads failed, for `why`. */
 export function saveFailed(why) {
     return {

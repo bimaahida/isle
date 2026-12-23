@@ -520,6 +520,16 @@
       <summary>Show calls in the island</summary>
       <description>While an app uses the microphone for a call (WhatsApp, Telegram, Meet in a browser…), the island shows it, with mute and a way back to the call.</description>
     </key>
+    <key name="call-notes" type="b">
+      <default>false</default>
+      <summary>Write notes of calls</summary>
+      <description>While a call is on (Google Meet, Slack…), the microphone and the speakers are recorded on this computer; once it ends, who said what is transcribed and the assistant's AI (Claude Code or Codex) writes the minutes, saved in Documents/Isle Meetings. Tell the others they are recorded.</description>
+    </key>
+    <key name="call-notes-language" type="s">
+      <default>'id,jw,en'</default>
+      <summary>Languages spoken in calls</summary>
+      <description>Codes for isle-whisper, each thing said heard as the likeliest of them: “id” Indonesian, “jw” Javanese, “en” English.</description>
+    </key>
     <key name="call-preview" type="b">
       <default>true</default>
       <summary>Live preview of the call</summary>

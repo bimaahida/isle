@@ -22,7 +22,7 @@ fn lists_raw(help: &[u8]) -> bool {
 }
 
 /// `--raw` when this `pw-record` has it; not remembered while `pw-record` cannot be started.
-async fn takes_raw() -> bool {
+pub async fn takes_raw() -> bool {
     if let Some(&raw) = RAW.get() {
         return raw;
     }

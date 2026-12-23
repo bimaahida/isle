@@ -10,6 +10,10 @@ pub const MODELS_DIR: &str = "isle/models";
 /// Silero's voice activity detector, so Whisper only hears the parts where someone speaks.
 pub const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
 
+/// Where `isle-setup-voice --diarize` puts the call notes' speaker models (`segmentation.onnx`,
+/// `embedding.onnx`), within the user's data folder.
+pub const DIARIZE_DIR: &str = "isle/models/diarize";
+
 /// The file a model is kept in, if it is one of [`MODELS`]: 8-bit, about half the size of the
 /// full model and as accurate.
 pub fn model_file(model: &str) -> Option<String> {

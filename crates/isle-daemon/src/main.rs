@@ -5,6 +5,7 @@ mod agents;
 mod app_usage;
 mod assistant;
 mod calendar;
+mod call_notes;
 mod caller;
 mod clipboard;
 mod clock;
@@ -35,6 +36,7 @@ use crate::agents::AgentsService;
 use crate::app_usage::AppUsageService;
 use crate::assistant::AssistantService;
 use crate::calendar::CalendarService;
+use crate::call_notes::CallNotesService;
 use crate::clipboard::ClipboardService;
 use crate::media::MediaService;
 use crate::pomodoro::PomodoroService;
@@ -147,6 +149,7 @@ async fn run() -> anyhow::Result<()> {
     let (usage, usage_refresh) = UsageService::new();
     let (updates, updates_wake) = UpdatesService::new();
     let (media, media_wishes) = MediaService::new();
+    let (call_notes, call_notes_requests) = CallNotesService::new();
     let server = session.object_server();
     server.at(OBJECT_PATH, media).await?;
     server.at(OBJECT_PATH, PomodoroService::load()).await?;
@@ -162,6 +165,7 @@ async fn run() -> anyhow::Result<()> {
     server.at(OBJECT_PATH, usage).await?;
     server.at(OBJECT_PATH, updates).await?;
     server.at(OBJECT_PATH, AgentsService::default()).await?;
+    server.at(OBJECT_PATH, call_notes).await?;
 
     let media = server.interface::<_, MediaService>(OBJECT_PATH).await?;
     let pomodoro = server.interface::<_, PomodoroService>(OBJECT_PATH).await?;
@@ -174,6 +178,10 @@ async fn run() -> anyhow::Result<()> {
     let updates = server.interface::<_, UpdatesService>(OBJECT_PATH).await?;
     tokio::spawn(updates::run(updates, updates_wake));
     let agents = server.interface::<_, AgentsService>(OBJECT_PATH).await?;
+    tokio::spawn(call_notes::run(
+        server.interface::<_, CallNotesService>(OBJECT_PATH).await?,
+        call_notes_requests,
+    ));
     tokio::spawn(agents::watch(agents));
     tokio::spawn(shelf::prune(
         server.interface::<_, ShelfService>(OBJECT_PATH).await?,
