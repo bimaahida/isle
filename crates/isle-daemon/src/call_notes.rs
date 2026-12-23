@@ -44,6 +44,8 @@ pub struct Config {
     whisper_model: String,
     /// The languages spoken, as isle-whisper takes them ("id,jw,en").
     language: String,
+    /// Names and terms the call may use, spelt as they should be ("Claude, EdgeProp, BigQuery").
+    vocabulary: String,
     /// The AI that writes the minutes, as `voice-provider` names it, and its model ("" for its own).
     provider: String,
     model: String,
@@ -436,6 +438,9 @@ async fn write_notes(
         &config.language
     };
     let mut whisper = Whisper::start(model, language)?;
+    let vocabulary = config.vocabulary.trim();
+    // As text said just before: Whisper then spells those names so, and punctuates as the prompt does.
+    whisper.set_prompt((!vocabulary.is_empty()).then(|| format!("Glossary: {vocabulary}.")));
     // What to transcribe: your utterances; the others' turns as the diarizer found them (one person each), else
     // their utterances.
     let mut stretches: Vec<(&[i16], Span, String, bool)> = meeting_notes::utterances(&mine)
@@ -482,7 +487,8 @@ async fn write_notes(
     } else {
         &config.service
     };
-    let prompt = meeting_notes::minutes_prompt(service, date, minutes_long, me, &transcript);
+    let prompt =
+        meeting_notes::minutes_prompt(service, date, minutes_long, me, vocabulary, &transcript);
     let (minutes, written) = match write_minutes(&config.provider, &config.model, &prompt).await {
         Ok(minutes) => (minutes.trim().to_owned(), true),
         Err(err) => {

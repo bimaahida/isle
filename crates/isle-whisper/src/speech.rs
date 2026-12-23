@@ -155,8 +155,14 @@ impl Model {
         })
     }
 
-    /// What was said in `samples` (16 kHz mono), in one of the `language` setting's languages.
-    pub fn transcribe(&mut self, samples: &[f32], language: &str) -> Result<Heard, String> {
+    /// What was said in `samples` (16 kHz mono), in one of the `language` setting's languages; `prompt`, if given,
+    /// is text Whisper takes as said just before (names spelt as they should be, punctuation).
+    pub fn transcribe(
+        &mut self,
+        samples: &[f32],
+        language: &str,
+        prompt: Option<&str>,
+    ) -> Result<Heard, String> {
         let speech = match &mut self.vad {
             Some(vad) => {
                 // faster-whisper's settings, which the assistant was tuned with.
@@ -195,6 +201,9 @@ impl Model {
         params.set_n_threads(self.threads);
         params.set_language(Some(language));
         params.set_no_context(true);
+        if let Some(prompt) = prompt {
+            params.set_initial_prompt(prompt);
+        }
         params.set_suppress_nst(true);
         params.set_print_progress(false);
         params.set_print_realtime(false);

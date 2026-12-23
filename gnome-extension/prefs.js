@@ -417,6 +417,11 @@ export default class IslePreferences extends ExtensionPreferences {
         settings.bind('call-notes-name', notesName, 'text', Gio.SettingsBindFlags.DEFAULT);
         settings.bind('call-notes', notesName, 'sensitive', Gio.SettingsBindFlags.GET);
         calls.add(notesName);
+        // Names speech recognition would mishear ("cloud" for Claude), spelt as they should be.
+        const vocabulary = new Adw.EntryRow({title: 'Meeting vocabulary: names and terms, comma-separated'});
+        settings.bind('call-notes-vocabulary', vocabulary, 'text', Gio.SettingsBindFlags.DEFAULT);
+        settings.bind('call-notes', vocabulary, 'sensitive', Gio.SettingsBindFlags.GET);
+        calls.add(vocabulary);
         page.add(calls);
 
         // Only the AIs found on this computer; none, and the group is not there at all.

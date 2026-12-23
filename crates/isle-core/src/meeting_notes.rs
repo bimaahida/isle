@@ -208,13 +208,23 @@ pub fn minutes_prompt(
     date: &str,
     minutes: u64,
     me: &str,
+    vocabulary: &str,
     transcript: &str,
 ) -> String {
+    let vocabulary = if vocabulary.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Names and terms used here, spelt right: {}; a word that sounds like one of them (\"cloud\" for \
+\"Claude\") most likely is it.",
+            vocabulary.trim()
+        )
+    };
     format!(
         "Below is an automatic transcript of a meeting on {service} ({date}, about {minutes} minutes). It may mix \
 Indonesian, Javanese and English. \"{me}\" made the recording and is the reader of these minutes (\"you\"); \
 \"Speaker N\" are the others, told apart by voice automatically (it can be wrong). The transcript comes from speech \
-recognition, so some words may be misheard.
+recognition, so some words may be misheard.{vocabulary}
 
 Write the Minutes of Meeting in English, in Markdown, to paste into Slack. Bold section titles on their own line \
 (**Title**, never # headings), short points (- ), **bold** for the few words that matter most, tables where a \
@@ -431,8 +441,11 @@ mod tests {
             "23 December 2026",
             12,
             "Bima",
+            "Claude, EdgeProp",
             "[00:01] Bima: {hi}",
         );
+        assert!(prompt.contains("spelt right: Claude, EdgeProp;"));
+        assert!(!minutes_prompt("Slack", "today", 1, "Bima", " ", "x").contains("spelt right"));
         assert!(prompt.contains("[00:01] Bima: {hi}"));
         assert!(prompt.contains("**23 December 2026 | 12 minutes**"));
     }

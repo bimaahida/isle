@@ -337,6 +337,7 @@ class CallPage extends Page {
                 me: settings.get_string('call-notes-name').trim() || GLib.get_real_name() || GLib.get_user_name(),
                 whisper_model: settings.get_string('voice-speech-model'),
                 language: settings.get_string('call-notes-language'),
+                vocabulary: settings.get_string('call-notes-vocabulary'),
                 provider,
                 model: settings.settings_schema.has_key(modelKey) ? settings.get_string(modelKey) : '',
             }));

@@ -531,6 +531,11 @@
       <summary>Your name in meeting notes</summary>
       <description>What the transcript and the minutes call the one who records; empty for the account's own name.</description>
     </key>
+    <key name="call-notes-vocabulary" type="s">
+      <default>'Claude, Claude Code, Codex, EdgeProp, Slack, Google Meet, BigQuery, MoM'</default>
+      <summary>Names and terms in meetings</summary>
+      <description>Spelt as they should be, comma-separated: speech recognition expects them, and the AI writing the minutes corrects what still sounds like one ("cloud" for "Claude").</description>
+    </key>
     <key name="call-notes-language" type="s">
       <default>'id,jw,en'</default>
       <summary>Languages spoken in calls</summary>

@@ -151,6 +151,8 @@ pub struct Whisper {
     on_gpu: bool,
     /// Where a recording waits for the helper; removed after each one, and on drop.
     audio: PathBuf,
+    /// Words to expect, sent with each recording (call notes' vocabulary); none for the assistant.
+    prompt: Option<String>,
 }
 
 impl Whisper {
@@ -194,6 +196,7 @@ impl Whisper {
             language: language.to_owned(),
             on_gpu: !cpu,
             audio,
+            prompt: None,
         })
     }
 
@@ -209,6 +212,11 @@ impl Whisper {
             return Err(Answered(error.to_owned()).into());
         }
         Ok(message)
+    }
+
+    /// Words Whisper should expect in every recording from now on (names spelt as they should be).
+    pub fn set_prompt(&mut self, prompt: Option<String>) {
+        self.prompt = prompt;
     }
 
     /// The words in `audio` (16 kHz mono), tried once more on the processor if the GPU crashed.
@@ -228,6 +236,7 @@ impl Whisper {
             result = match cpu {
                 Ok(mut cpu) => {
                     cpu.audio = self.audio.clone();
+                    cpu.prompt = self.prompt.clone();
                     // The old helper (and its recording, removed on drop) goes.
                     *self = cpu;
                     self.attempt(audio).await
@@ -262,7 +271,10 @@ impl Whisper {
     async fn ask(&mut self, audio: &[i16]) -> anyhow::Result<String> {
         let bytes: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
         write_private(&self.audio, &bytes)?;
-        let request = serde_json::json!({"audio": self.audio});
+        let request = match &self.prompt {
+            Some(prompt) => serde_json::json!({"audio": self.audio, "prompt": prompt}),
+            None => serde_json::json!({"audio": self.audio}),
+        };
         self.stdin
             .write_all(format!("{request}\n").as_bytes())
             .await?;
