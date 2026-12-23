@@ -411,6 +411,11 @@ export default class IslePreferences extends ExtensionPreferences {
         calls.add(switchRow(settings, 'call-notes', 'Meeting notes',
             'A Record button on the Call page (Meet, Slack…): who said what, and the minutes, in Documents/Isle Meetings. ' +
             'Tell the others the call is recorded.'));
+        // The name the transcript and the minutes give the one who records; empty, the account's own name.
+        const notesName = new Adw.EntryRow({title: 'Your name in meeting notes (empty: your account’s name)'});
+        settings.bind('call-notes-name', notesName, 'text', Gio.SettingsBindFlags.DEFAULT);
+        settings.bind('call-notes', notesName, 'sensitive', Gio.SettingsBindFlags.GET);
+        calls.add(notesName);
         page.add(calls);
 
         // Only the AIs found on this computer; none, and the group is not there at all.

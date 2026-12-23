@@ -334,7 +334,7 @@ class CallPage extends Page {
             const modelKey = `voice-${provider}-model`;
             this.daemon.call('callNotes', 'Start', JSON.stringify({
                 service: this._call.name,
-                me: GLib.get_real_name() || GLib.get_user_name(),
+                me: settings.get_string('call-notes-name').trim() || GLib.get_real_name() || GLib.get_user_name(),
                 whisper_model: settings.get_string('voice-speech-model'),
                 language: settings.get_string('call-notes-language'),
                 provider,

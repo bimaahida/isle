@@ -120,14 +120,30 @@ fn echoes(mine: &Line, others: &[&Line]) -> bool {
     })
 }
 
-/// The call's lines in time order, without empty ones or the microphone's echoes of the others.
+/// One person's lines this close together read as one: a pause for breath is not a new turn.
+const SAME_TURN_MS: u64 = 2000;
+
+/// The call's lines in time order, without empty ones or the microphone's echoes of the others, and one person's
+/// lines in a row (each under [`SAME_TURN_MS`] after the last) joined into one.
 pub fn merge(mut lines: Vec<Line>) -> Vec<Line> {
     lines.retain(|line| !line.text.trim().is_empty());
     let others: Vec<Line> = lines.iter().filter(|line| !line.mine).cloned().collect();
     let others: Vec<&Line> = others.iter().collect();
     lines.retain(|line| !line.mine || !echoes(line, &others));
     lines.sort_by_key(|line| line.start_ms);
-    lines
+    let mut turns: Vec<Line> = Vec::new();
+    for line in lines {
+        match turns.last_mut() {
+            Some(turn)
+                if turn.speaker == line.speaker && line.start_ms <= turn.end_ms + SAME_TURN_MS =>
+            {
+                turn.text = format!("{} {}", turn.text.trim(), line.text.trim());
+                turn.end_ms = turn.end_ms.max(line.end_ms);
+            }
+            _ => turns.push(line),
+        }
+    }
+    turns
 }
 
 /// `[mm:ss] Speaker: words`, a line each.
@@ -300,6 +316,26 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].speaker, "Speaker 1");
         assert_eq!(merged[1].text, "Oke, saya cek dulu ya");
+    }
+
+    #[test]
+    fn joins_one_persons_lines_in_a_row() {
+        let mut lines = vec![
+            line(0, "Me", "Itu nanti akan", true),
+            line(3000, "Me", "ngebantu kita", true),
+            line(9000, "Me", "Next topic.", true),
+            line(11_500, "Speaker 1", "Oke", false),
+            line(12_000, "Me", "Sip", true),
+        ];
+        // 3000 starts 1 s after the first ends (2000); 9000 starts 4 s after the second (5000).
+        lines[1].end_ms = 5000;
+        let merged = merge(lines);
+        let said: Vec<&str> = merged.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(
+            said,
+            ["Itu nanti akan ngebantu kita", "Next topic.", "Oke", "Sip"]
+        );
+        assert_eq!(merged[0].end_ms, 5000);
     }
 
     #[test]

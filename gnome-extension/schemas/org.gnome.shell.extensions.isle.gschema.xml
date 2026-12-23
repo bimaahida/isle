@@ -526,6 +526,11 @@
       <summary>Write notes of calls</summary>
       <description>The Call page gets a Record button (with Pause and Stop): the microphone and the speakers are recorded on this computer until Stop, or until the call ends; then who said what is transcribed and the assistant's AI (Claude Code or Codex) writes the minutes, saved in Documents/Isle Meetings. Tell the others they are recorded.</description>
     </key>
+    <key name="call-notes-name" type="s">
+      <default>''</default>
+      <summary>Your name in meeting notes</summary>
+      <description>What the transcript and the minutes call the one who records; empty for the account's own name.</description>
+    </key>
     <key name="call-notes-language" type="s">
       <default>'id,jw,en'</default>
       <summary>Languages spoken in calls</summary>
