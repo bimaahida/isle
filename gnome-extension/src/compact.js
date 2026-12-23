@@ -22,6 +22,15 @@ import {watchClock} from './wallClock.js';
 import {leftOf} from './timerRules.js';
 import {Art, Bars, PrivacyDots, RecordingDot, Ring, icon, restsAt} from './widgets.js';
 
+/** Settings → Size on Small: the closed island about 84% of Standard's width, its signs and type smaller; the bar
+ * as on Standard. ponytail: closed island only, the open island stays Standard. */
+const SMALL_SIZES = {
+    hanging: {clock: 104, art: 15, artRadius: 4, moon: 12, call: 14, bot: 13.5},
+    inBar: {clock: 98, art: 15, artRadius: 4, moon: 12, call: 14, bot: 13.5},
+    pillInBar: {clock: 98, art: 15, artRadius: 4, moon: 12, call: 14, bot: 13.5},
+};
+const SMALL_PILL_CLOCK = {hanging: 77, inBar: 74};
+const SMALL_CLOCK_SIDE = {hanging: 20, inBar: 18};
 /** Sizes hanging below the top bar, and inside it with smaller text, in CSS pixels. `clock` is the island with
  * nothing beside the clock. Every sign is the height of the line of the time beside it (17 px type), on its centre
  * line: the ring and the cover `art`, the bars as wide; an icon's ink (the bell, a call's phone) fills less of its
@@ -406,7 +415,7 @@ export const CompactView = GObject.registerClass({
         // The clock alone (the island widens for the moon and the day only past the room it has), and no narrower
         // beside an activity.
         const place = this._inBar ? 'inBar' : 'hanging';
-        const clock = this._pill ? (this._large ? LARGE_PILL_CLOCK : PILL_CLOCK)[place] : size.clock;
+        const clock = this._pill ? (this._large ? LARGE_PILL_CLOCK : this._small ? SMALL_PILL_CLOCK : PILL_CLOCK)[place] : size.clock;
         return Math.max(px(clock), this._clockWidth, this._contentWidth) + extra;
     }
 
@@ -539,7 +548,7 @@ export const CompactView = GObject.registerClass({
             moonRoom = moon && !side ? (this._moonBalance.visible ? 2 : 1) * (moon + this._centerRow.get_theme_node().get_length('spacing')) : 0;
         }
         // The clock alone with its sides: the island no wider than that needs, nor than the clock alone.
-        const clockWidth = !side && time ? time + moonRoom + 2 * px((this._large ? LARGE_CLOCK_SIDE : CLOCK_SIDE)[place]) : 0;
+        const clockWidth = !side && time ? time + moonRoom + 2 * px((this._large ? LARGE_CLOCK_SIDE : this._small ? SMALL_CLOCK_SIDE : CLOCK_SIDE)[place]) : 0;
         this._clockWidth = evenWidth(clockWidth);
         if (!side) {
             this._contentWidth = 0;
@@ -662,9 +671,22 @@ export const CompactView = GObject.registerClass({
         this._refresh();
     }
 
+    /** Settings → Size on Small: every sign and the type a step smaller. */
+    set small(small) {
+        if (small === Boolean(this._small))
+            return;
+        this._small = small;
+        if (small)
+            this.add_style_class_name('isle-compact-small');
+        else
+            this.remove_style_class_name('isle-compact-small');
+        this._sizeSigns();
+        this._refresh();
+    }
+
     /** The signs' sizes where the island is: below the bar, or in it as a notch or a pill. */
     get _sizes() {
-        const sizes = (this._large ? LARGE_SIZES : SIZES)[!this._inBar ? 'hanging' : this._pill ? 'pillInBar' : 'inBar'];
+        const sizes = (this._large ? LARGE_SIZES : this._small ? SMALL_SIZES : SIZES)[!this._inBar ? 'hanging' : this._pill ? 'pillInBar' : 'inBar'];
         // Fitted to the body they sit in: centred to the pixel, and in a bar shorter than Isle's own clear of the
         // island's edge. One object per fit, kept.
         const scale = uiScale();

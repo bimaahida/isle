@@ -199,6 +199,15 @@
 .isle-compact-in-bar .isle-compact-meridiem { font-size: 12.8px; padding-bottom: 0; }
 .isle-compact-in-bar .isle-compact-date { font-size: 16px; letter-spacing: -0.15px; }
 
+/* Settings → Size → Small: the type smaller, hanging and in the bar. */
+.isle-compact-small .isle-compact-clock, .isle-compact-small .isle-compact-date { font-size: 14px; letter-spacing: -0.1px; }
+.isle-compact-small .isle-compact-meridiem { font-size: 11.2px; padding-bottom: 0; }
+.isle-compact-small .isle-compact-song { font-size: 12px; }
+.isle-compact-small .isle-compact-countdown { font-size: 12px; }
+.isle-compact-small.isle-compact-in-bar .isle-compact-clock, .isle-compact-small.isle-compact-in-bar .isle-compact-date { font-size: 13.5px; letter-spacing: -0.1px; }
+.isle-compact-small.isle-compact-in-bar .isle-compact-meridiem { font-size: 10.8px; }
+.isle-compact-small.isle-compact-in-bar .isle-compact-song { font-size: 11.5px; }
+
 /* Settings → Size → Large: the type larger, hanging and in the bar (which is taller for it). */
 .isle-compact-large .isle-compact-clock, .isle-compact-large .isle-compact-date { font-size: 18.5px; letter-spacing: -0.25px; }
 .isle-compact-large .isle-compact-meridiem { font-size: 14.8px; }
@@ -528,7 +537,7 @@
 .isle-player-modes .isle-button { padding: 5px; color: rgba(255, 255, 255, 0.75); }
 .isle-player-top { spacing: 14px; }
 .isle-player-texts { spacing: 1px; }
-.isle-track-title { font-size: 17px; font-weight: 600; letter-spacing: -0.2px; }
+.isle-track-title { font-size: 14px; font-weight: 600; letter-spacing: -0.2px; }
 .isle-track-subtitle { font-size: 13px; color: rgba(255, 255, 255, 0.55); }
 /* The playing app's icon on the cover's corner, ringed in black. */
 .isle-app-badge {
@@ -1534,7 +1543,7 @@
 .isle-page.isle-large .isle-empty-title { font-size: 17px; }
 .isle-page.isle-large .isle-empty-hint { font-size: 13.5px; }
 .isle-page.isle-large .isle-entry { font-size: 14.5px; }
-.isle-page.isle-large .isle-track-title { font-size: 19px; }
+.isle-page.isle-large .isle-track-title { font-size: 15.5px; }
 .isle-page.isle-large .isle-track-subtitle { font-size: 14.5px; }
 .isle-page.isle-large .isle-time { font-size: 13.5px; }
 .isle-page.isle-large .isle-volume-text { font-size: 13.5px; }
@@ -2360,3 +2369,10 @@
 .isle-dock.isle-dock-pale #dash .dash-item-container .overview-icon StIcon { color: #1c1c1e; }
 .isle-dock.isle-dock-pale #dash .dash-item-container .app-grid-running-dot { background-color: #1c1c1e; }
 .isle-dock.isle-dock-pale #dash .dash-separator { background-color: rgba(0, 0, 0, 0.22); }
+
+/* Devices page cards connect/disconnect on click. */
+.isle-device-card:hover { background-color: rgba(255, 255, 255, 0.12); }
+.isle-device-card.off .isle-device-dot { background-color: rgba(255, 255, 255, 0.3); }
+.isle-device-card.off .isle-device-name, .isle-device-card.off .isle-device-icon { color: rgba(255, 255, 255, 0.5); }
+.isle-device-card.off .isle-device-tile { background-color: rgba(255, 255, 255, 0.07); }
+.isle-device-card.busy .isle-device-dot { background-color: #ffd60a; }

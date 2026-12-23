@@ -7,6 +7,8 @@ import GLib from 'gi://GLib';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {assistantState, conversation} from './actionRules.js';
+import {UPowerDevices} from './upowerDevices.js';
+import {BluezDevices} from './bluezDevices.js';
 
 const BUS_NAME = 'io.github.zickrian.isle.Daemon';
 const OBJECT_PATH = '/io/github/zickrian/isle/Daemon';
@@ -210,6 +212,15 @@ export class Daemon extends Signals.EventEmitter {
         }
         /** Whether isled is on the bus. */
         this.running = false;
+        // Local addition: USB-receiver mice/keyboards from UPower join isled's Bluetooth list.
+        this._upowerDevices = new UPowerDevices(() => {
+            if (!this._systemBase)
+                return;
+            this.state.system = this._withPeripherals(this._systemBase);
+            this.emit('changed', 'system');
+        });
+        // Local addition: paired Bluetooth devices and Connect/Disconnect, for the Devices page.
+        this.bluez = new BluezDevices(() => this.emit('changed', 'system'));
         this._nameWatch = Gio.bus_watch_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameWatcherFlags.NONE,
             () => this._setRunning(true), () => this._setRunning(false));
         this.start();
@@ -332,8 +343,20 @@ export class Daemon extends Signals.EventEmitter {
             console.warn(`Isle: ${key} from isled not as expected, ignored`);
             return;
         }
+        if (key === 'system') {
+            this._systemBase = value;
+            value = this._withPeripherals(value);
+        }
         this.state[key] = value;
         this.emit('changed', key);
+    }
+
+    /** isled's system state with UPower's peripherals added to its `bluetooth` list. */
+    _withPeripherals(system) {
+        const extra = this._upowerDevices?.devices ?? [];
+        if (!system || extra.length === 0)
+            return system;
+        return {...system, bluetooth: [...(system.bluetooth ?? []), ...extra]};
     }
 
     /** Passes a D-Bus signal on under its Isle name. */
@@ -451,6 +474,8 @@ export class Daemon extends Signals.EventEmitter {
     /** Cancels pending calls and drops the proxies. */
     destroy() {
         this._destroyed = true;
+        this._upowerDevices.destroy();
+        this.bluez.destroy();
         // Tell no one about changes made while tearing down.
         this.disconnectAll();
         this._cancellable.cancel();
