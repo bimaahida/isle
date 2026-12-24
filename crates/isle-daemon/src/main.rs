@@ -53,11 +53,14 @@ const OBJECT_PATH: &str = "/io/github/zickrian/isle/Daemon";
 
 const HELP: &str = "isled: the Isle background service (started by systemd or D-Bus, not by hand)
 
-Usage: isled [--version | --doctor | --report | --unhook-all | --help]
+Usage: isled [--version | --doctor | --report | --unhook-all | --call-notes DIR | --help]
   --version     print the version
   --doctor      check the service, speech recognition, each AI's install and sign-in, and its alerts
   --report      everything a bug report needs: versions, the doctor's check and recent logs
   --unhook-all  take Isle's alert hooks out of Claude Code's and Codex's settings
+  --call-notes DIR
+                write the notes of a call recording kept in DIR (~/.local/share/isle/call-notes/…) whose notes
+                could not be written, with the Gemini API key in ISLE_GEMINI_KEY
   --help        print this
 
 Claude Code and Codex run `isled --agent-hook claude|codex` themselves, once their alerts are on.";
@@ -115,6 +118,17 @@ async fn run() -> anyhow::Result<()> {
         }
         Some("--report") => {
             report().await;
+            return Ok(());
+        }
+        Some("--call-notes") => {
+            env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+                .init();
+            let dir = args
+                .get(2)
+                .context("--call-notes needs the recording's folder")?;
+            let key = std::env::var("ISLE_GEMINI_KEY").unwrap_or_default();
+            let file = call_notes::write_saved(std::path::Path::new(dir), key).await?;
+            println!("{}", file.display());
             return Ok(());
         }
         Some(other) => bail!("unknown option {other}; see isled --help"),

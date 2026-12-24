@@ -129,6 +129,7 @@ const INTERFACES = {
             <method name="Pause"/>
             <method name="Resume"/>
             <method name="Stop"><arg name="service" type="s" direction="in"/></method>
+            <method name="Retry"><arg name="gemini_key" type="s" direction="in"/></method>
             <property name="State" type="s" access="read"/>`),
         properties: {State: 'callNotes'},
     },

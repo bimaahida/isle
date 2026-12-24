@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use isle_core::meeting_notes::{self, Line, RATE};
 use log::{info, warn};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -33,7 +33,7 @@ const MINUTES_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MIN_CALL: Duration = Duration::from_secs(5);
 
 /// What the extension starts a recording with: its settings at the time.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
     /// "Google Meet", "Slack"…
@@ -44,7 +44,8 @@ pub struct Config {
     language: String,
     /// Names and terms the call may use, spelt as they should be ("Claude, EdgeProp, BigQuery").
     vocabulary: String,
-    /// Google's Gemini API key, which hears the speech.
+    /// Google's Gemini API key, which hears the speech; never saved with the recording.
+    #[serde(skip_serializing)]
     gemini_key: String,
     /// The AI that writes the minutes, as `voice-provider` names it, and its model ("" for its own).
     provider: String,
@@ -57,6 +58,8 @@ pub enum Request {
     Resume,
     /// The call's service as it was known by the end ("" to keep the one it started with).
     Stop(String),
+    /// Writes the notes of the last recording whose notes could not be written, with this Gemini key.
+    Retry(String),
 }
 
 /// The call notes D-Bus service: the user starts, pauses and stops a recording from the Call page; the extension
@@ -123,6 +126,21 @@ impl CallNotesService {
     ) -> fdo::Result<()> {
         shell_only(connection, &header).await?;
         self.requests.send(Request::Stop(service.to_owned())).ok();
+        Ok(())
+    }
+
+    /// Tries again to write the notes of the last recording that has none, with `gemini_key` (the one in Settings
+    /// now).
+    async fn retry(
+        &self,
+        gemini_key: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        shell_only(connection, &header).await?;
+        self.requests
+            .send(Request::Retry(gemini_key.to_owned()))
+            .ok();
         Ok(())
     }
 
@@ -196,24 +214,108 @@ pub async fn run(
                     publish(&iface, json!({"state": "error", "error": error})).await;
                     continue;
                 }
-                publish(&iface, json!({"state": "processing"})).await;
-                let iface = iface.clone();
-                tokio::spawn(async move {
-                    let state = match ended.finish().await {
-                        Ok((file, minutes)) => {
-                            info!("call notes written to {}", file.display());
-                            json!({"state": "done", "file": file, "minutes": minutes})
-                        }
-                        Err(err) => {
-                            warn!("could not write the call notes: {err:#}");
-                            json!({"state": "error", "error": format!("{err:#}")})
-                        }
-                    };
-                    publish(&iface, state).await;
-                });
+                let Recording {
+                    config,
+                    dir,
+                    started,
+                    when,
+                    date,
+                    recorders,
+                } = ended;
+                drop(recorders);
+                let saved = Saved {
+                    config,
+                    when,
+                    date,
+                    minutes_long: started.elapsed().as_secs().div_ceil(60),
+                };
+                // Kept beside the recording, to try again with should Gemini or the AI fail.
+                if let Ok(text) = serde_json::to_vec(&saved) {
+                    write_private(&dir.join(SAVED), &text).ok();
+                }
+                process(&iface, saved, dir).await;
             }
+            Request::Retry(key) => match last_unwritten() {
+                Some((mut saved, dir)) => {
+                    saved.config.gemini_key = key;
+                    process(&iface, saved, dir).await;
+                }
+                None => {
+                    let error = "no recording is left to write notes for";
+                    publish(&iface, json!({"state": "error", "error": error})).await;
+                }
+            },
         }
     }
+}
+
+/// What a recording's notes are written with, saved beside it (without the Gemini key).
+#[derive(Deserialize, Serialize)]
+struct Saved {
+    config: Config,
+    when: String,
+    date: String,
+    minutes_long: u64,
+}
+
+const SAVED: &str = "call.json";
+
+/// Writes a recording's notes in the background; the recording goes once they are written, else stays to try again.
+async fn process(iface: &InterfaceRef<CallNotesService>, saved: Saved, dir: PathBuf) {
+    publish(iface, json!({"state": "processing"})).await;
+    let iface = iface.clone();
+    tokio::spawn(async move {
+        let notes = write_notes(
+            &saved.config,
+            &dir,
+            &saved.when,
+            &saved.date,
+            saved.minutes_long,
+        )
+        .await;
+        let state = match notes {
+            Ok((file, minutes)) => {
+                info!("call notes written to {}", file.display());
+                std::fs::remove_dir_all(&dir).ok();
+                json!({"state": "done", "file": file, "minutes": minutes})
+            }
+            Err(err) => {
+                warn!("could not write the call notes: {err:#}");
+                json!({"state": "error", "error": format!("{err:#}"), "retry": true})
+            }
+        };
+        publish(&iface, state).await;
+    });
+}
+
+/// Writes the notes of the recording kept in `dir`, with Gemini's `key`; the recording goes once they are written.
+pub async fn write_saved(dir: &Path, key: String) -> anyhow::Result<PathBuf> {
+    let text = std::fs::read(dir.join(SAVED)).context("no call.json in that folder")?;
+    let mut saved: Saved = serde_json::from_slice(&text)?;
+    saved.config.gemini_key = key;
+    let (file, _) = write_notes(
+        &saved.config,
+        dir,
+        &saved.when,
+        &saved.date,
+        saved.minutes_long,
+    )
+    .await?;
+    std::fs::remove_dir_all(dir).ok();
+    Ok(file)
+}
+
+/// The newest recording whose notes were not written, with what to write them with.
+fn last_unwritten() -> Option<(Saved, PathBuf)> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(data_dir().join("call-notes"))
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|dir| dir.join(SAVED).is_file())
+        .collect();
+    dirs.sort();
+    let dir = dirs.pop()?;
+    let saved = serde_json::from_slice(&std::fs::read(dir.join(SAVED)).ok()?).ok()?;
+    Some((saved, dir))
 }
 
 /// A call being recorded: the microphone and the speakers, each to a file of its own.
@@ -283,26 +385,6 @@ impl Recording {
         let dir = self.dir.clone();
         drop(self);
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    /// Stops recording and writes the notes; returns their file, and the minutes when the AI wrote them.
-    async fn finish(self) -> anyhow::Result<(PathBuf, Option<String>)> {
-        let Self {
-            config,
-            dir,
-            started,
-            when,
-            date,
-            recorders,
-        } = self;
-        let minutes_long = started.elapsed().as_secs().div_ceil(60);
-        drop(recorders);
-        let notes = write_notes(&config, &dir, &when, &date, minutes_long).await;
-        // Kept to try again by hand only when nothing came of it.
-        if notes.is_ok() {
-            std::fs::remove_dir_all(&dir).ok();
-        }
-        notes
     }
 }
 
@@ -384,38 +466,28 @@ async fn write_notes(
     };
     let vocabulary = config.vocabulary.trim();
     let languages = gemini_languages(language);
-    let terms: Vec<String> = vocabulary
-        .split(',')
-        .map(str::trim)
-        .filter(|term| !term.is_empty())
-        .map(str::to_owned)
-        .collect();
-    // Yours: each thing said, with the vocabulary (which Gemini cannot take when it tells speakers apart).
+    // Each track whole, in pieces Gemini takes (2 requests for a call under 25 minutes): yours as you, the others
+    // told apart by Gemini. Gemini takes no vocabulary with word times; the minutes' AI spells the names.
     let mut lines = Vec::new();
-    for span in meeting_notes::utterances(&mine) {
-        let audio = meeting_notes::normalized(&mine[span.0..span.1]);
-        let answer = gemini(key, gemini_request(&audio, &languages, &terms, false)).await?;
-        lines.push(Line {
-            start_ms: (span.0 * 1000 / RATE) as u64,
-            end_ms: (span.1 * 1000 / RATE) as u64,
-            speaker: me.to_owned(),
-            text: gemini_text(&answer).unwrap_or_default(),
-            mine: true,
-        });
-    }
-    // The others': whole, Gemini telling them apart, in pieces as long as it takes.
-    if !meeting_notes::utterances(&theirs).is_empty() {
-        let theirs = meeting_notes::normalized(&theirs);
-        for (n, piece) in theirs.chunks(GEMINI_PIECE).enumerate() {
-            let answer = gemini(key, gemini_request(piece, &languages, &[], true)).await?;
+    for (track, mine) in [(&mine, true), (&theirs, false)] {
+        if meeting_notes::utterances(track).is_empty() {
+            continue;
+        }
+        let track = meeting_notes::normalized(track);
+        for (n, piece) in track.chunks(GEMINI_PIECE).enumerate() {
+            let answer = gemini(key, gemini_request(piece, &languages, !mine)).await?;
             let offset_ms = (n * GEMINI_PIECE * 1000 / RATE) as u64;
             lines.extend(gemini_turns(&answer).into_iter().map(
                 |(start_ms, end_ms, speaker, text)| Line {
                     start_ms: offset_ms + start_ms,
                     end_ms: offset_ms + end_ms,
-                    speaker: format!("Speaker {speaker}"),
+                    speaker: if mine {
+                        me.to_owned()
+                    } else {
+                        format!("Speaker {speaker}")
+                    },
                     text,
-                    mine: false,
+                    mine,
                 },
             ));
         }
@@ -474,8 +546,10 @@ async fn gemini(key: &str, body: Value) -> anyhow::Result<Value> {
         let (key, request) = (key.to_owned(), body.clone());
         match tokio::task::spawn_blocking(move || gemini_call(&key, &request)).await? {
             Ok(answer) => return Ok(answer),
-            Err(Failure::Again(err)) => match wait {
+            Err(Failure::Again(err, asked)) => match wait {
                 Some(seconds) => {
+                    // As long as Gemini asks ("retry in 33s": a minute's requests used up), at least.
+                    let seconds = seconds.max(asked.map_or(0, |asked| asked + 1));
                     warn!("{err:#}; again in {seconds} s");
                     tokio::time::sleep(Duration::from_secs(seconds)).await;
                 }
@@ -488,8 +562,8 @@ async fn gemini(key: &str, body: Value) -> anyhow::Result<Value> {
 }
 
 enum Failure {
-    /// Busy or unreachable: worth asking again.
-    Again(anyhow::Error),
+    /// Busy or unreachable: worth asking again, after the seconds Gemini asks to wait if it said.
+    Again(anyhow::Error, Option<u64>),
     Final(anyhow::Error),
 }
 
@@ -507,23 +581,13 @@ fn gemini_languages(language: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// The Interactions API request transcribing `audio` (16 kHz mono) as a WAV file; with `speakers`, word by word, each
-/// word's speaker told.
-fn gemini_request(
-    audio: &[i16],
-    languages: &[&str],
-    vocabulary: &[String],
-    speakers: bool,
-) -> Value {
+/// The Interactions API request transcribing `audio` (16 kHz mono) as a WAV file, word by word with their times;
+/// with `speakers`, each word's speaker told too.
+fn gemini_request(audio: &[i16], languages: &[&str], speakers: bool) -> Value {
     use base64::Engine;
-    let mode = if speakers {
-        json!({"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]})
-    } else {
-        json!("smart")
-    };
-    let mut config = json!({"mode": mode, "language_codes": languages});
-    if !vocabulary.is_empty() {
-        config["custom_vocabulary"] = json!(vocabulary);
+    let mut mode = json!({"type": "verbatim", "timestamp_granularities": ["word"]});
+    if speakers {
+        mode["diarization_mode"] = json!("speaker");
     }
     json!({
         "model": GEMINI_MODEL,
@@ -532,8 +596,18 @@ fn gemini_request(
             "mime_type": "audio/wav",
             "data": base64::engine::general_purpose::STANDARD.encode(wav(audio)),
         }],
-        "generation_config": {"transcription_config": config},
+        "generation_config": {"transcription_config": {"mode": mode, "language_codes": languages}},
     })
+}
+
+/// The seconds an error message asks to wait ("Please retry in 33s").
+fn retry_after(message: &str) -> Option<u64> {
+    let after = message.split("retry in ").nth(1)?;
+    let seconds: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    seconds.parse::<f64>().ok().map(|it| it.ceil() as u64)
 }
 
 /// 16 kHz mono 16-bit PCM in a WAV file.
@@ -567,7 +641,12 @@ fn gemini_call(key: &str, body: &Value) -> Result<Value, Failure> {
     )
     .header("x-goog-api-key", key)
     .send_json(body)
-    .map_err(|err| Failure::Again(anyhow::Error::new(err).context("could not reach Gemini")))?;
+    .map_err(|err| {
+        Failure::Again(
+            anyhow::Error::new(err).context("could not reach Gemini"),
+            None,
+        )
+    })?;
     let status = reply.status();
     let answer: Value = reply.body_mut().read_json().unwrap_or_default();
     if !status.is_success() {
@@ -576,7 +655,7 @@ fn gemini_call(key: &str, body: &Value) -> Result<Value, Failure> {
             .unwrap_or("no reason given");
         let err = anyhow::anyhow!("Gemini refused ({status}): {why}");
         return Err(if status == 429 || status.is_server_error() {
-            Failure::Again(err)
+            Failure::Again(err, retry_after(why))
         } else {
             Failure::Final(err)
         });
@@ -695,8 +774,8 @@ fn gemini_outputs(answer: &Value) -> impl Iterator<Item = &Value> {
         .filter(|part| part["type"] == "text")
 }
 
-/// Who said what when in a diarized interaction: `(start_ms, end_ms, speaker from 1, text)`, a turn for each run of
-/// words by one speaker; speakers numbered as they first speak.
+/// Who said what when in an interaction: `(start_ms, end_ms, speaker from 1, text)`, a turn for each run of words
+/// by one speaker without a pause of [`meeting_notes::SAME_TURN_MS`]; speakers numbered as they first speak.
 fn gemini_turns(answer: &Value) -> Vec<(u64, u64, usize, String)> {
     let ms = |offset: &Value| {
         offset
@@ -722,19 +801,17 @@ fn gemini_turns(answer: &Value) -> Vec<(u64, u64, usize, String)> {
                 word["start_index"].as_u64().unwrap_or(0) as usize,
                 word["end_index"].as_u64().unwrap_or(0) as usize,
             );
+            let start = ms(&word["start_offset"]);
             match turns.last_mut() {
-                Some(turn) if turn.2 == speaker && std::ptr::eq(turn.5, text) => {
+                Some(turn)
+                    if turn.2 == speaker
+                        && std::ptr::eq(turn.5, text)
+                        && start <= turn.1 + meeting_notes::SAME_TURN_MS =>
+                {
                     turn.1 = ms(&word["end_offset"]);
                     turn.4 = to;
                 }
-                _ => turns.push((
-                    ms(&word["start_offset"]),
-                    ms(&word["end_offset"]),
-                    speaker,
-                    from,
-                    to,
-                    text,
-                )),
+                _ => turns.push((start, ms(&word["end_offset"]), speaker, from, to, text)),
             }
         }
     }
@@ -781,6 +858,36 @@ mod tests {
         assert_eq!(
             gemini_text(&json!({"status": "completed"})).as_deref(),
             Some("")
+        );
+    }
+
+    #[test]
+    fn waits_as_long_as_gemini_asks() {
+        let message =
+            "Rate limit exceeded (limit: 3 requests per minute). Please retry in 32.4s or upgrade";
+        assert_eq!(retry_after(message), Some(33));
+        assert_eq!(retry_after("Internal error"), None);
+    }
+
+    #[test]
+    fn gemini_turns_are_runs_of_one_speaker() {
+        let word = |from: u64, to: u64, start: &str, end: &str, who: &str| {
+            json!({"type": "word_info", "start_index": from, "end_index": to, "start_offset": start,
+                "end_offset": end, "speaker": who})
+        };
+        let answer = json!({"steps": [{"type": "model_output", "content": [{"type": "text",
+            "text": "Halo semua. Iya halo. Oke.",
+            "annotations": [word(0, 4, "0.5s", "0.9s", "spk:3"), word(5, 11, "1s", "1.400s", "spk:3"),
+                word(12, 15, "2s", "2.2s", "spk:0"), word(16, 21, "2.3s", "2.6s", "spk:0"),
+                // The same speaker after a long pause: a turn of its own.
+                word(22, 26, "9s", "9.5s", "spk:0")]}]}]});
+        assert_eq!(
+            gemini_turns(&answer),
+            [
+                (500, 1400, 1, "Halo semua.".to_owned()),
+                (2000, 2600, 2, "Iya halo.".to_owned()),
+                (9000, 9500, 2, "Oke.".to_owned()),
+            ]
         );
     }
 }

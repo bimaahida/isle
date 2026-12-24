@@ -263,13 +263,15 @@ want left out. It stops with **Stop**, or by itself when the call ends or its ta
 
 1. Google's Gemini 3.5 Transcribe (`gemini-3.5-transcribe`) transcribes it, in Indonesian, Javanese and English
    (`call-notes-language`, `id,jw,en`), with the API key from Google AI Studio you add in **Settings → Calls**: what
-   you say thing by thing, with the meeting vocabulary; the others' track whole (in 25-minute pieces), Gemini telling
-   them apart as Speaker 1, 2…. A request Gemini is too busy for, or cannot be reached, is tried again three times;
+   your track and the others' each whole, in 25-minute pieces (two requests for a shorter call, within the free
+   tier's 3 a minute), Gemini telling the others apart as Speaker 1, 2…. A request Gemini is too busy for, or cannot
+   be reached, is tried again three times, waiting as long as Gemini asks;
 2. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes in English: who took
    part, each Speaker named where the talk tells who they are, a summary, decisions, action items with who does them, open questions.
 
 The notes, minutes then transcript, go to `~/Documents/Isle Meetings/`; the recordings are deleted once they are
-written. It needs a Gemini API key. Tell the others in the
+written. When they could not be, the notification says why and **Try again** writes them from the kept recording (or
+`ISLE_GEMINI_KEY=… isled --call-notes ~/.local/share/isle/call-notes/<folder>`). It needs a Gemini API key. Tell the others in the
 call that it is recorded. With no headphones the microphone also hears the others: what it repeats of them is
 dropped.
 

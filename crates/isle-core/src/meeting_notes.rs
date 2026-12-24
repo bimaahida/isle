@@ -127,7 +127,7 @@ fn echoes(mine: &Line, others: &[&Line]) -> bool {
 }
 
 /// One person's lines this close together read as one: a pause for breath is not a new turn.
-const SAME_TURN_MS: u64 = 2000;
+pub const SAME_TURN_MS: u64 = 2000;
 
 /// The call's lines in time order, without empty ones or the microphone's echoes of the others, and one person's
 /// lines in a row (each under [`SAME_TURN_MS`] after the last) joined into one.

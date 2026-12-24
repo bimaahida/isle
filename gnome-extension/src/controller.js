@@ -3152,8 +3152,19 @@ export class Controller {
             notification.connect('activated', open);
             source.addNotification(notification);
         } else if (notes?.state === 'error' && this._settings.get_boolean('call-notes')) {
-            // A notification, not only an alert: why stays readable in the notifications list.
-            Main.notify('Meeting notes could not be written', notes.error || 'See journalctl --user -u isled');
+            // Kept in the notifications list until dismissed, to read why; the recording is kept to try again.
+            const source = MessageTray.getSystemSource();
+            const notification = new MessageTray.Notification({
+                source,
+                title: 'Meeting notes could not be written',
+                body: notes.error || 'See journalctl --user -u isled',
+                isTransient: false,
+            });
+            if (notes.retry) {
+                notification.addAction('Try again', () =>
+                    this._daemon.call('callNotes', 'Retry', this._settings.get_string('call-notes-gemini-key')));
+            }
+            source.addNotification(notification);
         }
     }
 
