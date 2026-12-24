@@ -106,6 +106,7 @@ const INTERFACES = {
             <method name="Parse"><arg name="text" type="s" direction="in"/><arg type="s" direction="out"/></method>
             <method name="Remove"><arg name="id" type="t" direction="in"/></method>
             <method name="MeetingLink"><arg name="source_uid" type="s" direction="in"/><arg name="event_uid" type="s" direction="in"/><arg type="s" direction="out"/></method>
+            <method name="Attendees"><arg name="source_uid" type="s" direction="in"/><arg name="event_uid" type="s" direction="in"/><arg type="s" direction="out"/></method>
             <method name="SetAlertMinutes"><arg name="minutes" type="i" direction="in"/></method>
             <property name="Events" type="s" access="read"/>`),
         properties: {Events: 'events'},
@@ -130,6 +131,7 @@ const INTERFACES = {
             <method name="Resume"/>
             <method name="Stop"><arg name="service" type="s" direction="in"/></method>
             <method name="Retry"><arg name="gemini_key" type="s" direction="in"/></method>
+            <method name="SetParticipants"><arg name="names" type="s" direction="in"/></method>
             <property name="State" type="s" access="read"/>`),
         properties: {State: 'callNotes'},
     },

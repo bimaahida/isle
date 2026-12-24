@@ -226,7 +226,7 @@ class WindowPreview extends St.Widget {
 export const CallPage = GObject.registerClass(
 class CallPage extends Page {
     /** `call` is the call tracker; `privacy` says when the screen is shared or recorded. */
-    _init(daemon, call, privacy, settings, {height}) {
+    _init(daemon, call, privacy, settings, {height}, attendeesNow = async () => '') {
         super._init(daemon, {
             style_class: 'isle-page isle-call',
             // St's `spacing` only reaches St.BoxLayout, so it is set here, scaled as St would.
@@ -238,6 +238,7 @@ class CallPage extends Page {
         this._call = call;
         this._privacy = privacy;
         this._settings = settings;
+        this._attendeesNow = attendeesNow;
         this._available = call.active;
 
         this._preview = new WindowPreview();
@@ -268,6 +269,11 @@ class CallPage extends Page {
         this._kind = label('', 'isle-call-kind');
         this._kind.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         side.add_child(this._kind);
+        // While recording, in the kind's place: who takes part, for the minutes to name the speakers by.
+        this._participants = new St.Entry({style_class: 'isle-entry isle-call-participants', can_focus: true,
+            x_expand: true, hint_text: 'Participants: Romah, Riki…', visible: false});
+        this._participants.clutter_text.connect('text-changed', () => this._participantsChanged());
+        side.add_child(this._participants);
 
         // Mute and the call notes' recording on the left; going to the call's window on the right, under the time.
         const controls = new St.BoxLayout({style_class: 'isle-call-controls'});
@@ -330,6 +336,13 @@ class CallPage extends Page {
             this.daemon.call('callNotes', 'Resume');
         } else {
             const settings = this._settings;
+            // Typed in, else who the calendar's event now invites (filled in once it answers).
+            if (!this._participants.text.trim()) {
+                this._attendeesNow().then(names => {
+                    if (names && !this._participants.text.trim())
+                        this._participants.text = names;
+                }).catch(e => console.warn(`Isle: could not read the meeting's guests: ${e.message}`));
+            }
             const provider = settings.get_string('voice-provider');
             const modelKey = `voice-${provider}-model`;
             this.daemon.call('callNotes', 'Start', JSON.stringify({
@@ -339,6 +352,7 @@ class CallPage extends Page {
                 vocabulary: settings.get_string('call-notes-vocabulary'),
                 gemini_key: settings.get_string('call-notes-gemini-key'),
                 keep_audio: settings.get_boolean('call-notes-keep-audio'),
+                participants: this._participants.text.trim(),
                 provider,
                 model: settings.settings_schema.has_key(modelKey) ? settings.get_string(modelKey) : '',
             }));
@@ -352,6 +366,8 @@ class CallPage extends Page {
         const recording = state === 'recording', paused = state === 'paused', busy = state === 'processing';
         this._record.button.visible = on;
         this._stop.button.visible = on && (recording || paused);
+        this._participants.visible = on && (recording || paused);
+        this._kind.visible = !this._participants.visible;
         const [sign, caption] = recording ? ['isle-pause-symbolic', 'Pause']
             : paused ? ['isle-record-symbolic', 'Resume']
                 : busy ? ['isle-record-symbolic', 'Processing…'] : ['isle-record-symbolic', 'Record'];
@@ -381,6 +397,8 @@ class CallPage extends Page {
         }
         if (!call.active) {
             this._preview.update({});
+            // The next call is another meeting.
+            this._participants.text = '';
             return;
         }
         const gicon = call.gicon ?? icon('isle-phone-symbolic');
@@ -445,7 +463,22 @@ class CallPage extends Page {
     }
 
     /** Lets go of the call and settings signals. */
+    /** Sends who takes part to isled, once typing stops for a moment. */
+    _participantsChanged() {
+        if (this._participantsTimer)
+            GLib.source_remove(this._participantsTimer);
+        this._participantsTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 800, () => {
+            this._participantsTimer = 0;
+            const state = this.daemon.state.callNotes?.state;
+            if (state === 'recording' || state === 'paused')
+                this.daemon.call('callNotes', 'SetParticipants', this._participants.text.trim());
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _onDestroy() {
+        if (this._participantsTimer)
+            GLib.source_remove(this._participantsTimer);
         this._call.disconnect(this._callChanged);
         this._settings.disconnect(this._settingsChanged);
         this._settings.disconnect(this._notesChanged);

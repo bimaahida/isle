@@ -73,7 +73,7 @@ impl MeetingLinks {
 }
 
 /// The event's iCalendar text, from the calendar `source` in EDS.
-async fn read_event(bus: &Connection, source: &str, event: &str) -> zbus::Result<String> {
+pub async fn read_event(bus: &Connection, source: &str, event: &str) -> zbus::Result<String> {
     let (path, name) = timed(open_calendar(bus, source)).await?;
     let (path, name) = (path.as_str(), name.as_str());
     let ical = timed(async {
@@ -99,6 +99,49 @@ pub fn find_link(ical: &str) -> Option<String> {
             .filter(|(name, _)| name.eq_ignore_ascii_case(wanted))
             .find_map(|(_, value)| links(&unescape(value)).find(|link| is_meeting(link)))
     })
+}
+
+/// The people invited to an event (its organizer and attendees, not rooms nor who declined): their names, else
+/// their addresses' first part, each once.
+pub fn attendees(ical: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in unfold(ical) {
+        let upper = line.to_ascii_uppercase();
+        if !upper.starts_with("ATTENDEE") && !upper.starts_with("ORGANIZER") {
+            continue;
+        }
+        let Some((name, value)) = split(&line) else {
+            continue;
+        };
+        let params = &line[name.len()..line.len() - value.len() - 1];
+        let param = |key: &str| {
+            params.split(';').find_map(|part| {
+                let (k, v) = part.split_once('=')?;
+                k.eq_ignore_ascii_case(key)
+                    .then(|| v.trim_matches('"').to_owned())
+            })
+        };
+        let is = |key: &str, wanted: &[&str]| {
+            param(key).is_some_and(|v| wanted.iter().any(|w| v.eq_ignore_ascii_case(w)))
+        };
+        if is("CUTYPE", &["RESOURCE", "ROOM"]) || is("PARTSTAT", &["DECLINED"]) {
+            continue;
+        }
+        let address = value.trim();
+        let address = address
+            .get(..7)
+            .filter(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+            .map_or(address, |_| &address[7..]);
+        let person = param("CN")
+            .map(|cn| unescape(&cn))
+            .filter(|cn| !cn.trim().is_empty() && !cn.contains('@'))
+            .unwrap_or_else(|| address.split('@').next().unwrap_or_default().to_owned());
+        let person = person.trim().to_owned();
+        if !person.is_empty() && !names.contains(&person) {
+            names.push(person);
+        }
+    }
+    names
 }
 
 /// Joins folded lines (a long line goes on in the next, after a space or tab).
@@ -190,6 +233,17 @@ fn is_meeting(link: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_people_invited() {
+        let ical = "BEGIN:VEVENT\r\nORGANIZER;CN=Bima Ahida:mailto:bima@example.test\r\n\
+                    ATTENDEE;CUTYPE=INDIVIDUAL;PARTSTAT=ACCEPTED;CN=\"Romah, S\";X-NUM-GUESTS=0:mailto:romah@\r\n \
+                    example.test\r\nATTENDEE;CN=riki@example.test:mailto:riki@example.test\r\n\
+                    ATTENDEE;CN=Lia;PARTSTAT=DECLINED:mailto:lia@example.test\r\n\
+                    ATTENDEE;CUTYPE=RESOURCE;CN=Room 4:mailto:c_room@resource.calendar.google.com\r\n\
+                    ATTENDEE;CN=Bima Ahida:mailto:bima@example.test\r\nEND:VEVENT\r\n";
+        assert_eq!(attendees(ical), ["Bima Ahida", "Romah, S", "riki"]);
+    }
 
     #[test]
     fn google_meet_comes_from_its_own_property() {

@@ -266,6 +266,9 @@ want left out. It stops with **Stop**, or by itself when the call ends or its ta
    your track and the others' each whole, in 25-minute pieces (two requests for a shorter call, within the free
    tier's 3 a minute), Gemini telling the others apart as Speaker 1, 2…. A request Gemini is too busy for, or cannot
    be reached, is tried again three times, waiting as long as Gemini asks;
+   While it records, the Call page has a **Participants** field, filled in from the calendar invite of the meeting on
+   now when there is one (its guests, through Evolution Data Server), else typed in: the minutes name each Speaker
+   among them, even one never called by name;
 2. Claude Code or Codex (the assistant's AI; on Automatic, whichever answers) writes the minutes in English: who took
    part, each Speaker named where the talk tells who they are, a summary, decisions, action items with who does them, open questions.
 

@@ -492,7 +492,8 @@ export class Controller {
     _pageMakers() {
         const size = {height: PAGE_HEIGHT};
         return [
-            () => new CallPage(this._daemon, this._call, this._privacy, this._settings, size),
+            () => new CallPage(this._daemon, this._call, this._privacy, this._settings, size,
+                () => this._attendeesNow()),
             () => new HomePage(this._daemon, this._notifications, this._settings, size),
             () => new MediaPage(this._daemon, this._audio, this._settings, size),
             () => new NotificationsPage(this._daemon, this._notifications, size),
@@ -1661,6 +1662,17 @@ export class Controller {
         this._daemon.attemptQuietly('media', 'SetLyricsNetease', this._settings.get_boolean('lyrics-netease'));
         this._daemon.call('media', 'SetLyrics', this._settings.get_boolean('lyrics-online') &&
             !this._settings.get_strv('hidden-pages').includes('music'));
+    }
+
+    /** The names of the people invited to the calendar event on now ("Bima, Romah…"), or "" when there is none. */
+    async _attendeesNow() {
+        for (const {source, uid} of this._expanded?.pageNamed('calendar')?.eventsNow() ?? []) {
+            const json = (await this._daemon.call('calendar', 'Attendees', source, uid).catch(() => null))?.[0];
+            const names = json ? JSON.parse(json) : [];
+            if (names.length)
+                return names.join(', ');
+        }
+        return '';
     }
 
     /** A timed event is due for an alert, with Join when it has a meeting link. */

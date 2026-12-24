@@ -436,6 +436,26 @@ impl CalendarService {
         Ok(self.links.get(connection, source_uid, event_uid).await)
     }
 
+    /// JSON array of the names of the people invited to a desktop calendar's event (see `meeting::attendees`);
+    /// "[]" when it has none or EDS did not answer.
+    async fn attendees(
+        &self,
+        source_uid: &str,
+        event_uid: &str,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> fdo::Result<String> {
+        let fits = |uid: &str| !uid.is_empty() && uid.len() <= MAX_UID;
+        if !fits(source_uid) || !fits(event_uid) {
+            return Err(fdo::Error::InvalidArgs(
+                "a calendar and an event id are needed".into(),
+            ));
+        }
+        let ical = crate::meeting::read_event(connection, source_uid, event_uid)
+            .await
+            .unwrap_or_default();
+        Ok(serde_json::to_string(&crate::meeting::attendees(&ical)).unwrap_or_default())
+    }
+
     /// JSON array of `Event`, by day and start time.
     #[zbus(property)]
     fn events(&self) -> String {

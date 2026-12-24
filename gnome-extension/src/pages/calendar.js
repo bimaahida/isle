@@ -664,6 +664,17 @@ export const CalendarPage = GObject.registerClass({
         }
     }
 
+    /** The desktop calendar events on now, or starting within 15 minutes, nearest first: `{source, uid}` each. */
+    eventsNow() {
+        const now = Date.now(), soon = 15 * 60000;
+        return this._systemEvents(new Date(now - 1), new Date(now + soon))
+            .filter(event => !(+event.date === +startOfDay(event.date) && +event.end === +startOfDay(event.end)))
+            .sort((a, b) => Math.abs(a.date - now) - Math.abs(b.date - now))
+            .map(event => event.id?.split('\n') ?? [])
+            .filter(([source, uid]) => source && uid)
+            .map(([source, uid]) => ({source, uid}));
+    }
+
     // Events of a day, from both places
 
     /** `{title, start, end, allDay, color, ownId}` for each event on `day`, by time. */

@@ -44,6 +44,8 @@ pub struct Config {
     language: String,
     /// Names and terms the call may use, spelt as they should be ("Claude, EdgeProp, BigQuery").
     vocabulary: String,
+    /// Who takes part, comma-separated, as typed on the Call page or taken from the calendar's invite.
+    participants: String,
     /// The call's audio kept beside its notes (both sides mixed), to listen to again.
     keep_audio: bool,
     /// Google's Gemini API key, which hears the speech; never saved with the recording.
@@ -62,6 +64,8 @@ pub enum Request {
     Stop(String),
     /// Writes the notes of the last recording whose notes could not be written, with this Gemini key.
     Retry(String),
+    /// Who takes part in the call being recorded (see `Config::participants`).
+    Participants(String),
 }
 
 /// The call notes D-Bus service: the user starts, pauses and stops a recording from the Call page; the extension
@@ -128,6 +132,20 @@ impl CallNotesService {
     ) -> fdo::Result<()> {
         shell_only(connection, &header).await?;
         self.requests.send(Request::Stop(service.to_owned())).ok();
+        Ok(())
+    }
+
+    /// Who takes part in the call being recorded, comma-separated: the minutes name its speakers among them.
+    async fn set_participants(
+        &self,
+        names: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        shell_only(connection, &header).await?;
+        self.requests
+            .send(Request::Participants(names.to_owned()))
+            .ok();
         Ok(())
     }
 
@@ -236,6 +254,11 @@ pub async fn run(
                     write_private(&dir.join(SAVED), &text).ok();
                 }
                 process(&iface, saved, dir).await;
+            }
+            Request::Participants(names) => {
+                if let Some(recorded) = recording.as_mut() {
+                    recorded.config.participants = names;
+                }
             }
             Request::Retry(key) => match last_unwritten() {
                 Some((mut saved, dir)) => {
@@ -504,8 +527,15 @@ async fn write_notes(
     } else {
         &config.service
     };
-    let prompt =
-        meeting_notes::minutes_prompt(service, date, minutes_long, me, vocabulary, &transcript);
+    let prompt = meeting_notes::minutes_prompt(
+        service,
+        date,
+        minutes_long,
+        me,
+        vocabulary,
+        &config.participants,
+        &transcript,
+    );
     let mut transcript = transcript;
     let (minutes, written) = match write_minutes(&config.provider, &config.model, &prompt).await {
         Ok(minutes) => {

@@ -193,8 +193,19 @@ pub fn minutes_prompt(
     minutes: u64,
     me: &str,
     vocabulary: &str,
+    participants: &str,
     transcript: &str,
 ) -> String {
+    let participants = if participants.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nWho was in the call (from the invite, or typed in by {me}; some may not have come or spoken): {}. \
+Name each Speaker N among them; one who speaks at length but is never called by name is most likely an invited \
+person no other label was given. List participants from this list, those who spoke or were spoken to.",
+            participants.trim()
+        )
+    };
     let vocabulary = if vocabulary.trim().is_empty() {
         String::new()
     } else {
@@ -216,7 +227,7 @@ separation often splits one person into several Speaker N (a short \"yes\" or \"
 its own): when the talk shows two labels are one person (one is called on and the other answers, the same update \
 goes on), they are one participant. Count participants as people, not labels: an unnamed label that only \
 interjects (a word, a short question) is most likely one of the named people, not someone more; count one as an \
-extra person only when it gives an update of its own. Write \"Speaker N\" only where a name cannot be worked out.
+extra person only when it gives an update of its own. Write \"Speaker N\" only where a name cannot be worked out.{participants}
 
 Write the Minutes of Meeting in English, in Markdown, to paste into Slack. Bold section titles on their own line \
 (**Title**, never # headings), short points (- ), **bold** for the few words that matter most, tables where a \
@@ -429,10 +440,16 @@ mod tests {
             12,
             "Bima",
             "Claude, EdgeProp",
+            "Romah, Rafif",
             "[00:01] Bima: {hi}",
         );
         assert!(prompt.contains("spelt right: Claude, EdgeProp;"));
-        assert!(!minutes_prompt("Slack", "today", 1, "Bima", " ", "x").contains("spelt right"));
+        assert!(
+            prompt.contains("typed in by Bima; some may not have come or spoken): Romah, Rafif.")
+        );
+        let bare = minutes_prompt("Slack", "today", 1, "Bima", " ", "", "x");
+        assert!(!bare.contains("spelt right"));
+        assert!(!bare.contains("Who was in the call"));
         assert!(prompt.contains("[00:01] Bima: {hi}"));
         assert!(prompt.contains("**23 December 2026 | 12 minutes**"));
     }

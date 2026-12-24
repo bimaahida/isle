@@ -2376,3 +2376,6 @@
 .isle-device-card.off .isle-device-name, .isle-device-card.off .isle-device-icon { color: rgba(255, 255, 255, 0.5); }
 .isle-device-card.off .isle-device-tile { background-color: rgba(255, 255, 255, 0.07); }
 .isle-device-card.busy .isle-device-dot { background-color: #ffd60a; }
+
+/* Call notes: who takes part, typed in while recording (in the call kind's place). */
+.isle-call-participants { font-size: 12px; padding: 4px 10px; margin-top: 4px; }
