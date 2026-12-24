@@ -422,6 +422,10 @@ export default class IslePreferences extends ExtensionPreferences {
         settings.bind('call-notes-vocabulary', vocabulary, 'text', Gio.SettingsBindFlags.DEFAULT);
         settings.bind('call-notes', vocabulary, 'sensitive', Gio.SettingsBindFlags.GET);
         calls.add(vocabulary);
+        const keepAudio = switchRow(settings, 'call-notes-keep-audio', 'Keep recordings',
+            'The call’s audio beside its notes, to listen to again (about 20 MB an hour)');
+        settings.bind('call-notes', keepAudio, 'sensitive', Gio.SettingsBindFlags.GET);
+        calls.add(keepAudio);
         // Gemini 3.5 Transcribe hears the calls: their audio goes to Google.
         const geminiKey = new Adw.PasswordEntryRow({title: 'Gemini API key, for transcription (Google AI Studio)'});
         settings.bind('call-notes-gemini-key', geminiKey, 'text', Gio.SettingsBindFlags.DEFAULT);

@@ -270,7 +270,8 @@ want left out. It stops with **Stop**, or by itself when the call ends or its ta
    part, each Speaker named where the talk tells who they are, a summary, decisions, action items with who does them, open questions.
 
 The notes, minutes then transcript, go to `~/Documents/Isle Meetings/`; the recordings are deleted once they are
-written. When they could not be, the notification says why and **Try again** writes them from the kept recording (or
+written, unless **Keep recordings** is on: then it stays beside the notes, you on the left and the others on the
+right (`.ogg`, about 20 MB an hour, through ffmpeg; else `.wav`). When they could not be, the notification says why and **Try again** writes them from the kept recording (or
 `ISLE_GEMINI_KEY=… isled --call-notes ~/.local/share/isle/call-notes/<folder>`). It needs a Gemini API key. Tell the others in the
 call that it is recorded. With no headphones the microphone also hears the others: what it repeats of them is
 dropped.
@@ -298,7 +299,7 @@ only for:
 - **OpenCode Go's model list**, only with an OpenCode Go sign-in.
 - **The speech model**, downloaded once from Hugging Face when you set up voice.
 - **A call's minutes**, when call notes are on: the call's transcript goes to Claude Code or Codex. The recordings
-  are deleted once the notes are written; what was said in them goes, piece by piece, to Google's Gemini API with
+  are deleted once the notes are written (unless you keep them); what was said in them goes, piece by piece, to Google's Gemini API with
   your key, to be transcribed.
 - **Events you add to an account's calendar**, sent to that account's server.
 

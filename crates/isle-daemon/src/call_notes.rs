@@ -44,6 +44,8 @@ pub struct Config {
     language: String,
     /// Names and terms the call may use, spelt as they should be ("Claude, EdgeProp, BigQuery").
     vocabulary: String,
+    /// The call's audio kept beside its notes (both sides mixed), to listen to again.
+    keep_audio: bool,
     /// Google's Gemini API key, which hears the speech; never saved with the recording.
     #[serde(skip_serializing)]
     gemini_key: String,
@@ -504,8 +506,23 @@ async fn write_notes(
     };
     let prompt =
         meeting_notes::minutes_prompt(service, date, minutes_long, me, vocabulary, &transcript);
+    let mut transcript = transcript;
     let (minutes, written) = match write_minutes(&config.provider, &config.model, &prompt).await {
-        Ok(minutes) => (minutes.trim().to_owned(), true),
+        Ok(minutes) => {
+            // The others by the names the AI worked out, one person's labels as one.
+            let (minutes, names) = meeting_notes::speaker_names(&minutes);
+            if !names.is_empty() {
+                let named = lines.into_iter().map(|mut line| {
+                    if let Some((_, name)) = names.iter().find(|(label, _)| *label == line.speaker)
+                    {
+                        line.speaker = name.clone();
+                    }
+                    line
+                });
+                transcript = meeting_notes::transcript(&meeting_notes::merge(named.collect()));
+            }
+            (minutes, true)
+        }
         Err(err) => {
             warn!("the AI did not write the call's minutes: {err:#}");
             (format!("_No minutes: {err:#}_"), false)
@@ -525,7 +542,56 @@ async fn write_notes(
     std::fs::create_dir_all(&folder)?;
     let file = folder.join(meeting_notes::file_name(when, service));
     write_private(&file, notes.as_bytes())?;
+    if config.keep_audio {
+        keep_audio(&mine, &theirs, &file).await;
+    }
     Ok((file, written.then_some(minutes)))
+}
+
+/// The call's audio beside its notes, as recorded: you on the left, the others on the right, so either side can be
+/// heard, or taken apart again to try transcription on; Opus through ffmpeg (about 20 MB an hour), else WAV.
+async fn keep_audio(mine: &[i16], theirs: &[i16], notes: &Path) {
+    let stereo: Vec<i16> = (0..mine.len().max(theirs.len()))
+        .flat_map(|i| {
+            [
+                mine.get(i).copied().unwrap_or(0),
+                theirs.get(i).copied().unwrap_or(0),
+            ]
+        })
+        .collect();
+    match opus(&stereo, &notes.with_extension("ogg")).await {
+        Ok(()) => return,
+        Err(err) => warn!("could not keep the call's audio as Opus ({err:#}); keeping it as WAV"),
+    }
+    if let Err(err) = write_private(&notes.with_extension("wav"), &wav(&stereo, 2)) {
+        warn!("could not keep the call's audio: {err:#}");
+    }
+}
+
+/// `stereo` (16 kHz, interleaved) encoded by ffmpeg into `file`.
+async fn opus(stereo: &[i16], file: &Path) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut ffmpeg = Command::new("ffmpeg")
+        .args([
+            "-v", "error", "-y", "-f", "s16le", "-ar", "16000", "-ac", "2", "-i", "-",
+        ])
+        .args(["-c:a", "libopus", "-b:a", "48k"])
+        .arg(file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut stdin = ffmpeg.stdin.take().expect("piped stdin");
+    let pcm: Vec<u8> = stereo.iter().flat_map(|it| it.to_le_bytes()).collect();
+    stdin.write_all(&pcm).await?;
+    drop(stdin);
+    let status = ffmpeg.wait().await?;
+    if !status.success() {
+        bail!("ffmpeg: {status}");
+    }
+    std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok();
+    Ok(())
 }
 
 /// Gemini's speech-to-text model; the stretches are cut and told apart here, so it only hears.
@@ -594,7 +660,7 @@ fn gemini_request(audio: &[i16], languages: &[&str], speakers: bool) -> Value {
         "input": [{
             "type": "audio",
             "mime_type": "audio/wav",
-            "data": base64::engine::general_purpose::STANDARD.encode(wav(audio)),
+            "data": base64::engine::general_purpose::STANDARD.encode(wav(audio, 1)),
         }],
         "generation_config": {"transcription_config": {"mode": mode, "language_codes": languages}},
     })
@@ -610,8 +676,8 @@ fn retry_after(message: &str) -> Option<u64> {
     seconds.parse::<f64>().ok().map(|it| it.ceil() as u64)
 }
 
-/// 16 kHz mono 16-bit PCM in a WAV file.
-fn wav(audio: &[i16]) -> Vec<u8> {
+/// 16 kHz 16-bit PCM (`channels` interleaved) in a WAV file.
+fn wav(audio: &[i16], channels: u16) -> Vec<u8> {
     let data = (audio.len() * 2) as u32;
     let mut file = Vec::with_capacity(44 + data as usize);
     for part in [
@@ -620,10 +686,10 @@ fn wav(audio: &[i16]) -> Vec<u8> {
         b"WAVEfmt ",
         &16u32.to_le_bytes(),
         &1u16.to_le_bytes(),
-        &1u16.to_le_bytes(),
+        &channels.to_le_bytes(),
         &(RATE as u32).to_le_bytes(),
-        &(RATE as u32 * 2).to_le_bytes(),
-        &2u16.to_le_bytes(),
+        &(RATE as u32 * 2 * u32::from(channels)).to_le_bytes(),
+        &(2 * channels).to_le_bytes(),
         &16u16.to_le_bytes(),
         b"data",
         &data.to_le_bytes(),
@@ -839,7 +905,7 @@ mod tests {
 
     #[test]
     fn wav_has_its_header_and_samples() {
-        let file = wav(&[1, -1]);
+        let file = wav(&[1, -1], 1);
         assert_eq!(file.len(), 48);
         assert_eq!(&file[..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(file[24..28].try_into().unwrap()), 16_000);

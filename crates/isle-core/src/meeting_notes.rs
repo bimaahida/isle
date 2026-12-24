@@ -170,6 +170,21 @@ pub fn transcript(lines: &[Line]) -> String {
         .join("\n")
 }
 
+/// The minutes without the `SPEAKERS: {…}` line the AI ends them with, and the names it gave each `Speaker N`.
+pub fn speaker_names(minutes: &str) -> (String, Vec<(String, String)>) {
+    let Some((head, tail)) = minutes.rsplit_once("SPEAKERS:") else {
+        return (minutes.trim().to_owned(), Vec::new());
+    };
+    let names: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(tail.trim()).unwrap_or_default();
+    let names = names
+        .into_iter()
+        .filter_map(|(label, name)| Some((label, name.as_str()?.trim().to_owned())))
+        .filter(|(_, name)| !name.is_empty())
+        .collect();
+    (head.trim().to_owned(), names)
+}
+
 /// What the AI is asked, to turn a call's transcript into its minutes (MoM): Markdown laid out like a good Slack
 /// post (bold section titles, points, tables), which the extension copies as rich text.
 pub fn minutes_prompt(
@@ -196,8 +211,12 @@ others, told apart by voice automatically (it can be wrong). The transcript come
 words may be misheard.{vocabulary}
 
 Name people: work out who each Speaker N is from the talk (someone greeted or addressed by name, introducing \
-themselves, answering when called, saying what they own) and use that name everywhere, for {me} too. Write \
-\"Speaker N\" only where a name cannot be worked out.
+themselves, answering when called, saying what they own) and use that name everywhere, for {me} too. The automatic \
+separation often splits one person into several Speaker N (a short \"yes\" or \"okay\" is easily given a label of \
+its own): when the talk shows two labels are one person (one is called on and the other answers, the same update \
+goes on), they are one participant. Count participants as people, not labels: an unnamed label that only \
+interjects (a word, a short question) is most likely one of the named people, not someone more; count one as an \
+extra person only when it gives an update of its own. Write \"Speaker N\" only where a name cannot be worked out.
 
 Write the Minutes of Meeting in English, in Markdown, to paste into Slack. Bold section titles on their own line \
 (**Title**, never # headings), short points (- ), **bold** for the few words that matter most, tables where a \
@@ -236,8 +255,10 @@ Participants: <{me}, then each other person by name; those who cannot be named c
 matter, as points.>
 **My take:** <one or two sentences: what to prioritise.>
 
-Answer with the minutes only, no preamble and no code fence. Do not make up anything that is not in the \
-transcript.
+Answer with the minutes only, no preamble and no code fence, then one last line: SPEAKERS: and a JSON object \
+naming each Speaker N you could tell (the same name for labels that are one person), e.g. \
+SPEAKERS: {{\"Speaker 1\": \"Romah\", \"Speaker 3\": \"Romah\"}}; {{}} if none. Do not make up anything that is not \
+in the transcript.
 
 Transcript:
 {transcript}"
@@ -259,6 +280,22 @@ pub fn file_name(when: &str, service: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_minutes_name_the_speakers() {
+        let (minutes, names) = speaker_names(
+            "**Daily**\nParticipants: Bima, Romah\n\nSPEAKERS: {\"Speaker 1\": \"Romah\", \"Speaker 3\": \"Romah\"}\n",
+        );
+        assert_eq!(minutes, "**Daily**\nParticipants: Bima, Romah");
+        assert_eq!(
+            names,
+            [
+                ("Speaker 1".to_owned(), "Romah".to_owned()),
+                ("Speaker 3".to_owned(), "Romah".to_owned())
+            ]
+        );
+        assert_eq!(speaker_names("no line").1, []);
+    }
 
     fn tone(seconds: f32, level: i16) -> Vec<i16> {
         let n = (seconds * RATE as f32) as usize;

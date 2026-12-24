@@ -536,6 +536,11 @@
       <summary>Names and terms in meetings</summary>
       <description>Spelt as they should be, comma-separated: speech recognition expects them, and the AI writing the minutes corrects what still sounds like one ("cloud" for "Claude").</description>
     </key>
+    <key name="call-notes-keep-audio" type="b">
+      <default>false</default>
+      <summary>Keep the recordings of calls</summary>
+      <description>A call as recorded, saved beside its notes in Documents/Isle Meetings: you on the left, the others on the right (Opus .ogg through ffmpeg, about 20 MB an hour; else .wav); off, the recording is deleted once the notes are written.</description>
+    </key>
     <key name="call-notes-gemini-key" type="s">
       <default>''</default>
       <summary>Gemini API key</summary>

@@ -338,6 +338,7 @@ class CallPage extends Page {
                 language: settings.get_string('call-notes-language'),
                 vocabulary: settings.get_string('call-notes-vocabulary'),
                 gemini_key: settings.get_string('call-notes-gemini-key'),
+                keep_audio: settings.get_boolean('call-notes-keep-audio'),
                 provider,
                 model: settings.settings_schema.has_key(modelKey) ? settings.get_string(modelKey) : '',
             }));
